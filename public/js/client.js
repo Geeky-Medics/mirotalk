@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.3.85
+ * @version 2.3.88
  *
  */
 
@@ -797,6 +797,7 @@ let signalingSocket; // socket.io connection to our webserver
 let peerConnections = {}; // keep track of our peer connections, indexed by peer_id == socket.io id
 let chatDataChannels = {}; // keep track of our peer chat data channels
 let fileDataChannels = {}; // keep track of our peer file sharing data channels
+let networkIPPriority = 0; // rank of the address shown in Settings > Connectivity (see getIceCandidateDisplayAddress)
 let allPeers = {}; // keep track of all peers in the room, indexed by peer_id == socket.io id
 let pendingIceCandidates = {}; // keep track of pending ICE candidates before the peer connection is ready, indexed by peer_id == socket.io id
 
@@ -4713,7 +4714,7 @@ async function handleOnIceCandidate(peer_id) {
     peerConnections[peer_id].onicecandidate = (event) => {
         if (!event.candidate || !event.candidate.candidate) return;
 
-        const { type, candidate, address, sdpMLineIndex } = event.candidate;
+        const { candidate, sdpMLineIndex } = event.candidate;
 
         //console.log('[ICE-CANDIDATE] ---->', { type, address, candidate });
 
@@ -4725,14 +4726,14 @@ async function handleOnIceCandidate(peer_id) {
             },
         });
 
-        // Get Ice address
-        const ipRegex = /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/;
-        let addressInfo = candidate.match(ipRegex);
-        if (!addressInfo && address) addressInfo = [address];
+        const candidateInfo = parseIceCandidate(event.candidate);
+        const { type } = candidateInfo;
 
-        // IP
-        if (addressInfo) {
-            networkIP.innerText = addressInfo;
+        // Show the client's own public address, never the TURN server's relay address
+        const displayAddress = getIceCandidateDisplayAddress(candidateInfo);
+        if (displayAddress && displayAddress.priority >= networkIPPriority) {
+            networkIPPriority = displayAddress.priority;
+            networkIP.innerText = displayAddress.address;
         }
 
         // Display network information based on candidate type
@@ -4756,14 +4757,47 @@ async function handleOnIceCandidate(peer_id) {
     peerConnections[peer_id].onicecandidateerror = (event) => {
         const { url, errorText } = event;
 
+        // Statuses start red and turn green once a candidate of that type is gathered. An error from
+        // one server/interface (e.g. unreachable IPv6) must not mark an already working path as failed.
         console.warn('[ICE candidate] error', { url, error: errorText });
-
-        if (url.startsWith('host:')) networkHost.innerText = '🔴';
-        if (url.startsWith('stun:')) networkStun.innerText = '🔴';
-        if (url.startsWith('turn:')) networkTurn.innerText = '🔴';
 
         //msgPopup('warning', `${url}: ${errorText}`, 'top-end', 6000);
     };
+}
+
+/**
+ * Parse an RTCIceCandidate, falling back to the SDP candidate string when fields are missing
+ * candidate:<foundation> <component> <protocol> <priority> <address> <port> typ <type> [raddr <addr> rport <port>]
+ * @param {RTCIceCandidate|object} iceCandidate
+ * @returns {{type: string, address: string, relatedAddress: string}}
+ */
+function parseIceCandidate(iceCandidate) {
+    const tokens = (iceCandidate?.candidate || '').trim().split(/\s+/);
+    const typIndex = tokens.indexOf('typ');
+    const raddrIndex = tokens.indexOf('raddr');
+    return {
+        type: iceCandidate?.type || (typIndex !== -1 ? tokens[typIndex + 1] : '') || '',
+        address: iceCandidate?.address || tokens[4] || '',
+        relatedAddress: iceCandidate?.relatedAddress || (raddrIndex !== -1 ? tokens[raddrIndex + 1] : '') || '',
+    };
+}
+
+/**
+ * Pick the client's own address from an ICE candidate. Any IPv4 address outranks any IPv6 address;
+ * within the same family: srflx address (public IP seen by STUN) > relay raddr (public IP seen by TURN) > host address.
+ * The relay candidate's own address belongs to the TURN server, so it is never used.
+ * @param {{type: string, address: string, relatedAddress: string}} info
+ * @returns {{address: string, priority: number}|null}
+ */
+function getIceCandidateDisplayAddress({ type, address, relatedAddress }) {
+    const normalize = (addr) => (addr || '').replace(/^\[|\]$/g, '');
+    const isUsable = (addr) => !!addr && !addr.endsWith('.local') && addr !== '0.0.0.0' && addr !== '::';
+    const typeRank = { srflx: 3, relay: 2, host: 1 }[type];
+    if (!typeRank) return null;
+    const candidateAddress = normalize(type === 'relay' ? relatedAddress : address);
+    if (!isUsable(candidateAddress)) return null;
+    const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(candidateAddress);
+    return { address: candidateAddress, priority: typeRank + (isIPv4 ? 3 : 0) };
 }
 
 /**
@@ -12910,6 +12944,13 @@ function handleShortcuts() {
                         break;
                     }
                     fileShareBtn.click();
+                    break;
+                case 'm':
+                    if (notPresenter && !buttons.main.showShareMediaBtn) {
+                        toastMessage('warning', 'The presenter has disabled your ability to share media');
+                        break;
+                    }
+                    shareMediaBtn.click();
                     break;
                 //...
                 default:
@@ -22135,29 +22176,32 @@ function setupWhiteboardShortcuts() {
     document.addEventListener('keydown', (event) => {
         if (!wbIsOpen) return;
 
+        // Alt+Ctrl/Cmd combos create objects (handled below), so the general shortcuts must exclude Alt
+        const isCmdOrCtrl = (event.ctrlKey || event.metaKey) && !event.altKey;
+
         // Whiteboard clone shortcut: Cmd+C/Ctrl+C
-        if ((event.key === 'c' || event.key === 'C') && (event.ctrlKey || event.metaKey)) {
+        if ((event.key === 'c' || event.key === 'C') && isCmdOrCtrl) {
             whiteboardCloneObject();
             event.preventDefault();
             return;
         }
         // Whiteboard erase shortcut: Cmd+X/Ctrl+X
-        if ((event.key === 'x' || event.key === 'X') && (event.ctrlKey || event.metaKey)) {
+        if ((event.key === 'x' || event.key === 'X') && isCmdOrCtrl) {
             whiteboardEraseObject();
             event.preventDefault();
             return;
         }
 
         // Whiteboard undo shortcuts: Cmd+Z/Ctrl+Z
-        if ((event.key === 'z' || event.key === 'Z') && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
+        if ((event.key === 'z' || event.key === 'Z') && isCmdOrCtrl && !event.shiftKey) {
             whiteboardAction(getWhiteboardAction('undo'));
             event.preventDefault();
             return;
         }
         // Whiteboard Redo shortcuts: Cmd+Shift+Z/Ctrl+Shift+Z or Cmd+Y/Ctrl+Y
         if (
-            ((event.key === 'z' || event.key === 'Z') && (event.ctrlKey || event.metaKey) && event.shiftKey) ||
-            ((event.key === 'y' || event.key === 'Y') && (event.ctrlKey || event.metaKey))
+            ((event.key === 'z' || event.key === 'Z') && isCmdOrCtrl && event.shiftKey) ||
+            ((event.key === 'y' || event.key === 'Y') && isCmdOrCtrl)
         ) {
             whiteboardAction(getWhiteboardAction('redo'));
             event.preventDefault();
@@ -22193,7 +22237,7 @@ function setupWhiteboardShortcuts() {
                     whiteboardAddObj('rect');
                     event.preventDefault();
                     break;
-                case 'KeyG': // Triangle (G for Geometry)
+                case 'KeyK': // Triangle (Alt+Ctrl+G is reserved by Chrome on Windows for Gemini)
                     whiteboardAddObj('triangle');
                     event.preventDefault();
                     break;
@@ -23674,7 +23718,7 @@ function showAbout() {
     Swal.fire({
         background: swBg,
         position: 'center',
-        title: brand.about?.title && brand.about.title.trim() !== '' ? brand.about.title : 'WebRTC P2P v2.3.85',
+        title: brand.about?.title && brand.about.title.trim() !== '' ? brand.about.title : 'WebRTC P2P v2.3.88',
         imageUrl: brand.about?.imageUrl && brand.about.imageUrl.trim() !== '' ? brand.about.imageUrl : images.about,
         customClass: { image: 'img-about' },
         html: renderRoomTemplate('tpl-about-modal', {
