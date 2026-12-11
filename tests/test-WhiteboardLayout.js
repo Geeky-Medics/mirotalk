@@ -97,6 +97,41 @@ describe('whiteboard layout', () => {
             assert.deepEqual([large.center.x, large.center.y], [1920 - 360, 1080 - 270]);
             assert.equal(small.scaleX, 1);
         });
+
+        it('stacks PDF pages below the first one, in order, and selects them all', () => {
+            let selected = null;
+            const added = [];
+            Object.assign(context, {
+                wbPlaceObject: (obj) => obj.setPositionByOrigin(new Point(960, 540)),
+                whiteboardResetAllMode: () => {},
+                whiteboardIsObjectMode: () => {},
+            });
+            context.fabric.ActiveSelection = class {
+                constructor(objects) {
+                    this.objects = objects;
+                }
+            };
+            Object.assign(context.wbCanvas, {
+                add: (obj) => added.push(obj),
+                setActiveObject: (obj) => (selected = obj),
+                requestRenderAll: () => {},
+            });
+            vm.runInContext(extract('wbAddPdfPages'), context);
+
+            const pages = [makeObject(612, 792), makeObject(842, 595), makeObject(612, 792)];
+            context.wbAddPdfPages(pages);
+
+            assert.deepEqual(
+                pages.map((p) => [p.center.x, p.center.y]),
+                [
+                    [960, 540],
+                    [960, 540 + 396 + 40 + 297.5],
+                    [960, 540 + 396 + 40 + 595 + 40 + 396],
+                ]
+            );
+            assert.deepEqual(added, pages);
+            assert.deepEqual(selected.objects, pages);
+        });
     });
 
     describe('sizing', () => {
@@ -151,6 +186,7 @@ describe('whiteboard layout', () => {
             const context = {
                 sizes: 0,
                 wbIsOpen: false,
+                wbIsPinned: false,
                 wbIsBgTransparent: false,
                 isMobileDevice: false,
                 playSound() {},
@@ -166,13 +202,14 @@ describe('whiteboard layout', () => {
             assert.equal(context.sizes, 1);
         });
 
-        function resize(isViewportCustom) {
+        function resize(isViewportCustom, pinnedHost = null) {
             const calls = [];
             const size = { width: 1000, height: 600 };
             const context = {
                 wbIsViewportCustom: isViewportCustom,
                 window: { innerWidth: 1220, innerHeight: 900 },
                 getWhiteboardChromeSize: () => ({ width: 20, height: 80 }),
+                wbGetPinnedHostSize: () => pinnedHost,
                 setWhiteboardSize: () => {},
                 centerWhiteboard: () => {},
                 wbSetViewport: (vpt) => calls.push(['view', vpt]),
@@ -199,6 +236,10 @@ describe('whiteboard layout', () => {
 
         it('keeps fitting the board on resize until the user zooms or pans', () => {
             assert.deepEqual(resize(false).calls, [['fit']]);
+        });
+
+        it('fills the pinned area instead of the viewport when pinned in the video layout', () => {
+            assert.deepEqual(resize(false, { width: 820, height: 500 }).size, { width: 800, height: 420 });
         });
     });
 

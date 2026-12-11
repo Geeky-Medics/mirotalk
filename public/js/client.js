@@ -123,8 +123,9 @@ const icons = {
 
 // Whiteboard and fileSharing
 const fileSharingInput = '*'; // allow all file extensions
-const Base64Prefix = 'data:application/pdf;base64,';
 const wbPdfInput = 'application/pdf';
+// Per-page image budget (data URL chars), well under the server's 2 MB whiteboard message cap
+const wbPdfMaxPageChars = 600_000;
 const wbImageInput = 'image/*';
 
 // Reference dimensions for whiteboard (16:9 aspect ratio)
@@ -1038,6 +1039,9 @@ let wbIsViewportCustom = false;
 // Canvas settings saved while Space is held for panning
 let wbSpacePanState = null;
 let wbEditingNoteText = null;
+// Pinned into the video layout (videoPinMediaContainer) instead of floating; wbHome restores it
+let wbIsPinned = false;
+let wbHome = null;
 let isWhiteboardFs = false;
 
 // file transfer
@@ -20468,6 +20472,9 @@ function toggleWhiteboard() {
 
     if (wbIsBgTransparent) setTheme();
 
+    // A pinned board leaves the video layout before closing
+    if (wbIsOpen && wbIsPinned) unpinWhiteboard();
+
     whiteboard.classList.toggle('show');
 
     centerWhiteboard();
@@ -20490,6 +20497,7 @@ function setupWhiteboard() {
     setupWhiteboardDragAndDrop();
     setupWhiteboardResizeListener();
     setupWhiteboardResponsiveActions();
+    setupWhiteboardPin();
 }
 
 /**
@@ -20608,6 +20616,9 @@ function toggleCanvasGrid() {
  * Whiteboard: setup canvas
  */
 function setupWhiteboardCanvas() {
+    // Sync sends toObject(), which rounds numbers to NUM_FRACTION_DIGITS (2 by default):
+    // a scale like 0.6667 would arrive as 0.67 and objects would drift in size between peers
+    fabric.Object.NUM_FRACTION_DIGITS = 4;
     wbCanvas = new fabric.Canvas('wbCanvas');
     wbCanvas.freeDrawingBrush.color = '#FFFFFF';
     wbCanvas.freeDrawingBrush.width = 3;
@@ -20621,14 +20632,16 @@ function setupWhiteboardCanvas() {
 }
 
 /**
- * Whiteboard: the popup fills the viewport and the canvas fills the popup; the view (zoom/pan) is per user
+ * Whiteboard: the popup fills the viewport (or the pinned area) and the canvas fills the popup;
+ * the view (zoom/pan) is per user
  */
 function setupWhiteboardCanvasSize() {
     // Space around the canvas (padding, border, header), measured so it follows the CSS breakpoints
     const chrome = getWhiteboardChromeSize();
     const margin = 20;
-    const popupWidth = Math.max(chrome.width + 1, window.innerWidth - margin);
-    const popupHeight = Math.max(chrome.height + 1, window.innerHeight - margin);
+    const host = wbGetPinnedHostSize();
+    const popupWidth = Math.max(chrome.width + 1, host ? host.width : window.innerWidth - margin);
+    const popupHeight = Math.max(chrome.height + 1, host ? host.height : window.innerHeight - margin);
     const canvasWidth = Math.floor(popupWidth - chrome.width);
     const canvasHeight = Math.floor(popupHeight - chrome.height);
     const prevWidth = wbCanvas.getWidth();
@@ -20691,6 +20704,89 @@ function centerWhiteboard() {
 function setWhiteboardSize(w, h) {
     setSP('--wb-width', w);
     setSP('--wb-height', h);
+}
+
+/**
+ * Whiteboard pin: content size of the pinned area
+ * @returns {{width: number, height: number}|null} null when the board floats
+ */
+function wbGetPinnedHostSize() {
+    const host = wbIsPinned ? whiteboard.parentElement : null;
+    if (!host) return null;
+    const style = getComputedStyle(host);
+    const px = (value) => parseFloat(value) || 0;
+    return {
+        width: host.clientWidth - px(style.paddingLeft) - px(style.paddingRight),
+        height: host.clientHeight - px(style.paddingTop) - px(style.paddingBottom),
+    };
+}
+
+/**
+ * Whiteboard pin: the board pins like a video tile (pinnedVideoPlayerId 'whiteboard', pin button
+ * 'whiteboard__pin'), so the room's pin logic (switching pins, view modes) moves it in and out of the layout
+ */
+function setupWhiteboardPin() {
+    const pinButton = getId('whiteboard__pin');
+    setTippy(pinButton, 'Toggle pin', 'bottom');
+    pinButton.addEventListener('click', () => (wbIsPinned ? unpinWhiteboard() : pinWhiteboard()));
+
+    let resizeFrame;
+    new ResizeObserver(() => {
+        if (!wbIsPinned) return;
+        cancelAnimationFrame(resizeFrame);
+        resizeFrame = requestAnimationFrame(() => wbIsPinned && setupWhiteboardCanvasSize());
+    }).observe(videoPinMediaContainer);
+}
+
+/**
+ * Whiteboard pin: move the board into the pinned area of the video layout
+ */
+function pinWhiteboard() {
+    if (!isPinSoundMuted) playSound('click');
+    if (!wbIsOpen) toggleWhiteboard();
+    // Switch pin: the currently pinned tile goes back to the grid
+    if (isVideoPinned && pinnedVideoPlayerId) {
+        if (typeof restorePinnedVideoToGrid === 'function') restorePinnedVideoToGrid();
+        isVideoPinned = false;
+    }
+    wbHome = { parent: whiteboard.parentNode, next: whiteboard.nextSibling };
+    isVideoPinned = true;
+    toggleVideoPin(participantViewMode.value?.startsWith('speaker-') ? participantViewMode.value : 'speaker-left');
+    videoPinMediaContainer.appendChild(whiteboard);
+    elemDisplay(videoPinMediaContainer, true, 'block');
+    pinnedVideoPlayerId = 'whiteboard';
+    pinnedVideoPinButtonId = 'whiteboard__pin';
+    restorePinnedVideoToGrid = restoreWhiteboardHome;
+    wbIsPinned = true;
+    whiteboard.classList.add('whiteboard-pinned');
+    setWhiteboardControlState(getId('whiteboard__pin'), true);
+    adaptAspectRatio();
+    setupWhiteboardCanvasSize();
+}
+
+/**
+ * Whiteboard pin: back to a floating popup, leaving the video layout
+ */
+function unpinWhiteboard() {
+    if (!isPinSoundMuted) playSound('click');
+    restoreWhiteboardHome();
+    removeVideoPinMediaContainer(null, true);
+    if (!isApplyingParticipantViewMode) setParticipantViewMode('grid', true, false);
+    adaptAspectRatio();
+}
+
+/**
+ * Whiteboard pin: restore the floating popup (still open)
+ */
+function restoreWhiteboardHome() {
+    if (!wbIsPinned) return;
+    wbIsPinned = false;
+    whiteboard.classList.remove('whiteboard-pinned');
+    if (wbHome?.parent) wbHome.parent.insertBefore(whiteboard, wbHome.next);
+    wbHome = null;
+    setWhiteboardControlState(getId('whiteboard__pin'), false);
+    centerWhiteboard();
+    if (wbIsOpen) setupWhiteboardCanvasSize();
 }
 
 /**
@@ -21646,94 +21742,94 @@ function renderImageToCanvas(wbCanvasImg, point) {
 /**
  * Render PDF file to Canvas
  * @param {object} wbCanvasPdf
+ * @param {{x: number, y: number}} [point] scene position (drop point), defaults to the visible board center
  */
-async function renderPdfToCanvas(wbCanvasPdf) {
-    if (wbCanvasPdf && wbCanvasPdf.size > 0) {
-        let reader = new FileReader();
-        reader.onload = async function (event) {
-            wbCanvas.requestRenderAll();
-            await pdfToImage(event.target.result, wbCanvas);
-            whiteboardResetAllMode();
-            whiteboardIsObjectMode(false);
-        };
-        reader.readAsDataURL(wbCanvasPdf);
-    }
-}
-
-/**
- * Promisify the FileReader
- * @param {object} blob
- * @returns object Data URL
- */
-function readBlob(blob) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.addEventListener('load', () => resolve(reader.result));
-        reader.addEventListener('error', reject);
-        reader.readAsDataURL(blob);
-    });
-}
-
-/**
- * Load PDF and return an array of canvases
- * @param {object} pdfData
- * @param {object} pages
- * @returns canvas object
- */
-async function loadPDF(pdfData, pages) {
-    const pdfjsLib = window['pdfjs-dist/build/pdf'];
-    pdfData = pdfData instanceof Blob ? await readBlob(pdfData) : pdfData;
-    const data = atob(pdfData.startsWith(Base64Prefix) ? pdfData.substring(Base64Prefix.length) : pdfData);
+async function renderPdfToCanvas(wbCanvasPdf, point) {
+    if (!wbCanvasPdf || wbCanvasPdf.size === 0) return;
     try {
-        const pdf = await pdfjsLib.getDocument({ data, isEvalSupported: false }).promise;
-        const numPages = pdf.numPages;
-        const canvases = await Promise.all(
-            Array.from({ length: numPages }, (_, i) => {
-                const pageNumber = i + 1;
-                if (pages && pages.indexOf(pageNumber) === -1) return null;
-                return pdf.getPage(pageNumber).then(async (page) => {
-                    const viewport = page.getViewport({ scale: window.devicePixelRatio });
-                    const canvas = document.createElement('canvas');
-                    const context = canvas.getContext('2d');
-                    canvas.height = viewport.height;
-                    canvas.width = viewport.width;
-                    const renderContext = {
-                        canvasContext: context,
-                        viewport: viewport,
-                    };
-                    await page.render(renderContext).promise;
-                    return canvas;
-                });
-            })
-        );
-        return canvases.filter((canvas) => canvas !== null);
-    } catch (error) {
-        console.error('Error loading PDF:', error);
-        throw error;
-    }
-}
-
-/**
- * Convert PDF to fabric.js images and add to canvas
- * @param {object} pdfData
- * @param {object} canvas
- */
-async function pdfToImage(pdfData, canvas) {
-    const scale = 1 / window.devicePixelRatio;
-    try {
-        const canvases = await loadPDF(pdfData);
-        canvases.forEach(async (c) => {
-            canvas.add(
-                new fabric.Image(await c, {
-                    scaleX: scale,
-                    scaleY: scale,
-                })
-            );
-        });
+        const pages = await wbLoadPdfPages(wbCanvasPdf);
+        wbAddPdfPages(pages, point);
     } catch (error) {
         console.error('Error converting PDF to images:', error);
-        throw error;
     }
+}
+
+/**
+ * Load PDF pages as images sized in PDF points: the same on every device, whatever its pixel density
+ * @param {File|Blob} file
+ * @returns {Promise<object[]>} fabric.Image pages
+ */
+async function wbLoadPdfPages(file) {
+    const pdfjsLib = window['pdfjs-dist/build/pdf'];
+    const data = new Uint8Array(await file.arrayBuffer());
+    const pdf = await pdfjsLib.getDocument({ data, isEvalSupported: false }).promise;
+    const pages = [];
+    // One page at a time keeps memory flat and the order deterministic
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+        const page = await pdf.getPage(pageNumber);
+        const { dataUrl, scale } = await wbRenderPdfPage(page);
+        const image = await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = reject;
+            img.src = dataUrl;
+        });
+        pages.push(new fabric.Image(image, { scaleX: 1 / scale, scaleY: 1 / scale }));
+    }
+    return pages;
+}
+
+/**
+ * Render a PDF page to a compact JPEG, stepping down until it fits a per-page budget
+ * well under the server's message cap
+ * @param {object} page pdf.js page
+ * @returns {Promise<{dataUrl: string, scale: number}>}
+ */
+async function wbRenderPdfPage(page) {
+    const attempts = [
+        { scale: 1.5, quality: 0.8 },
+        { scale: 1.25, quality: 0.7 },
+        { scale: 1, quality: 0.6 },
+    ];
+    let result;
+    for (const { scale, quality } of attempts) {
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: context, viewport }).promise;
+        result = { dataUrl: canvas.toDataURL('image/jpeg', quality), scale };
+        if (result.dataUrl.length <= wbPdfMaxPageChars) break;
+    }
+    return result;
+}
+
+/**
+ * Add PDF pages: page 1 centered on the point (or the visible board), the next pages stacked below it in order
+ * @param {object[]} pages fabric.Image pages
+ * @param {{x: number, y: number}} [point] scene position
+ */
+function wbAddPdfPages(pages, point) {
+    if (!pages.length) return;
+    const gap = 40;
+    const [first, ...rest] = pages;
+    wbPlaceObject(first, point);
+    let previous = first;
+    rest.forEach((page) => {
+        const center = previous.getCenterPoint();
+        const top = center.y + previous.getScaledHeight() / 2 + gap;
+        page.setPositionByOrigin(new fabric.Point(center.x, top + page.getScaledHeight() / 2), 'center', 'center');
+        page.setCoords();
+        previous = page;
+    });
+    pages.forEach((page) => wbCanvas.add(page));
+    wbCanvas.setActiveObject(pages.length > 1 ? new fabric.ActiveSelection(pages, { canvas: wbCanvas }) : first);
+    wbCanvas.requestRenderAll();
+    whiteboardResetAllMode();
+    whiteboardIsObjectMode(true);
 }
 
 /**
@@ -22676,7 +22772,7 @@ function handleWhiteboardDrop(e) {
             renderImageToCanvas(file, wbGetScenePointFromClient(e.clientX, e.clientY));
             break;
         case fileType === 'application/pdf':
-            renderPdfToCanvas(file);
+            renderPdfToCanvas(file, wbGetScenePointFromClient(e.clientX, e.clientY));
             break;
         default:
             userLog('warning', `Unsupported file type: ${fileType}. Please drop an image or PDF file.`, 6000);
