@@ -538,6 +538,43 @@
                         class="dropdown-menu text-start hidden app-dropdown-menu"
                         aria-labelledby="settingsExtraToggle"
                     >
+                        <!-- CONTROLS (compact screens only: stand-ins for toolbar buttons, see setupToolbarOverflow) -->
+                        <div
+                            class="device-menu-header extra-menu-group toolbar-overflow-item"
+                            data-buttons="swapCameraMenuBtn,screenShareMenuBtn,screenStopMenuBtn"
+                        >
+                            CONTROLS
+                        </div>
+                        <button
+                            id="swapCameraMenuBtn"
+                            class="app-dropdown-action toolbar-overflow-item"
+                            type="button"
+                            style="display: none"
+                        >
+                            <i class="fas fa-camera-rotate"></i> Switch camera
+                        </button>
+                        <button
+                            id="screenShareMenuBtn"
+                            class="app-dropdown-action toolbar-overflow-item"
+                            type="button"
+                            style="display: none"
+                        >
+                            <i class="fas fa-desktop"></i> Share screen
+                        </button>
+                        <button
+                            id="screenStopMenuBtn"
+                            class="app-dropdown-action toolbar-overflow-item"
+                            type="button"
+                            style="display: none"
+                        >
+                            <i class="fas fa-stop-circle orange"></i> Stop sharing
+                        </button>
+
+                        <div
+                            class="device-menu-divider extra-menu-divider toolbar-overflow-item"
+                            data-group="controls"
+                        ></div>
+
                         <!-- SHARING -->
                         <div
                             class="device-menu-header extra-menu-group"
@@ -3264,6 +3301,8 @@ Note</textarea>
         <script defer src="../js/handGesture.js"></script>
         <script defer src="../js/roomBackground.js"></script>
         <script defer src="../js/gifSearch.js"></script>
+        <script defer src="../js/conferenceProfile.js"></script>
+        <script defer src="../js/videoVisibility.js"></script>
         <script defer src="../js/client.js"></script>
         <script defer src="../js/networkStats.js"></script>
         <script defer src="../js/speechRecognition.js"></script>
