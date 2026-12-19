@@ -69,11 +69,11 @@
     margin: 0 !important;
 }
 
-/* Speaking indicator (handleSpeakingTile in client.js): a thin gradient ring drawn inside the tile edge, so it is never
-   clipped. Calm by design: no glow, fades in fast and out slowly so it does not flicker between words. */
+/* Speaking indicator (handleSpeakingTile in client.js): a thin ring drawn inside the tile edge, so it is never clipped.
+   Calm by design: one color used by every speaking cue (ring, avatar, pitch bar, participants list), no glow, fades in
+   fast and out slowly so it does not flicker between words. */
 :root {
     --speaking-accent: #3fd8a4;
-    --speaking-gradient: linear-gradient(135deg, #5b8cff 0%, var(--speaking-accent) 50%, #a77bff 100%);
 }
 
 :is(#myVideoWrap, [id$='_videoWrap'])::after {
@@ -83,7 +83,7 @@
     z-index: 8; /* Over the tile navbar edge (8, earlier in the DOM), below the spinner and drawing toolbar (9) */
     padding: 2px; /* ring width */
     border-radius: inherit;
-    background: var(--speaking-gradient);
+    background: var(--speaking-accent);
     /* Keep only the padding area of the gradient: a ring with rounded corners */
     -webkit-mask:
         linear-gradient(#000 0 0) content-box,
@@ -98,7 +98,7 @@
 }
 
 :is(#myVideoWrap, [id$='_videoWrap']).speaking::after {
-    opacity: 0.9;
+    opacity: 0.8;
     transition-duration: 0.2s;
 }
 
@@ -223,9 +223,9 @@
     cursor: pointer;
 }
 
-/* "Keep video buttons visible" off: header buttons appear only while hovering/focusing the tile (hover devices only) */
+/* "Keep video buttons visible" off: header buttons appear only while hovering/focusing the tile or its ⋮ menu is open (hover devices only) */
 @media (hover: hover) and (pointer: fine) {
-    body.video-buttons-on-hover :has(> .navbar):not(:hover, :focus-within) > .navbar {
+    body.video-buttons-on-hover :has(> .navbar):not(:hover, :focus-within) > .navbar:not(.menu-open) {
         display: none !important;
     }
 }
@@ -1198,10 +1198,21 @@
     right: 0;
     color: #fff;
     font-size: 12px;
-    display: flex;
-    align-items: center;
+    display: block;
+    /* Long names: one line, truncated with an ellipsis so they never cover the video (like Meet/Zoom) */
+    max-width: calc(100% - 40px);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     border-radius: 8px;
     background: var(--body-bg);
+    transition: bottom 0.2s ease;
+}
+
+/* Native video controls show on hover: lift the name above them */
+.Camera:hover > video[controls] ~ .videoPeerName,
+.Screen:hover > video[controls] ~ .videoPeerName {
+    bottom: 40px;
 }
 
 .videoPeerName.isPresenter::before {
@@ -1290,6 +1301,11 @@ video:fullscreen {
     transform: translate(-50%, -50%) rotateY(180deg) !important;
 }
 
+/* Keep the native video controls readable when the video is mirrored (Chromium/Safari) */
+video.mirror::-webkit-media-controls {
+    transform: scaleX(-1);
+}
+
 /*--------------------------------------------------------------
 # Camera inside the screen share tile (screenCameraLayout.js)
 --------------------------------------------------------------*/
@@ -1363,6 +1379,9 @@ video:fullscreen {
 :root {
     /* Height of the speaker view thumbnails strip (tiles + margins), consistent for any participant count */
     --pinned-strip-size: clamp(130px, 22vh, 220px);
+    /* Width bounds of the speaker left/right thumbnails column (20% of the content width in between) */
+    --pinned-column-min: 200px;
+    --pinned-column-max: 320px;
 }
 
 #videoMediaContainer.pinned-strip {

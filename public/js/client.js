@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.4.37
+ * @version 2.4.41
  *
  */
 
@@ -975,10 +975,14 @@ let isBanEnabled = false;
 let isWaitingInLobby = false;
 let roomLobby = null;
 let isKeepButtonsVisible = false;
-let isAudioPitchBar = true;
+let isAudioPitchBar = false;
 let isSpeakingHighlight = true;
 const speakingTileTimers = new Map();
 const speakingParticipantTimers = new Map();
+const boxShadowTimers = new WeakMap();
+// One calm color for every speaking cue: loudness only changes the pitch bar height, never the color
+const SPEAKING_COLOR = 'var(--speaking-accent)';
+const SPEAKING_RING = `0 0 0 3px ${SPEAKING_COLOR}`;
 let isPushToTalkActive = false;
 let isPushToTalkPressed = false;
 let pushToTalkAudioContext = null;
@@ -8197,6 +8201,11 @@ function handleDropdownEvents(dropdownDiv, dropdownBtn, dropdownContent) {
             showDropdown();
         }
     });
+
+    // The menu lives in <body>, so the tile loses :hover once the pointer enters it: keep its header shown while open
+    new MutationObserver(() => {
+        dropdownDiv.closest('.navbar')?.classList.toggle('menu-open', dropdownContent.classList.contains('show'));
+    }).observe(dropdownContent, { attributes: true, attributeFilter: ['class'] });
 }
 
 /**
@@ -9040,8 +9049,9 @@ function toggleVideoPin(position) {
         position = 'speaker-top';
     }
     const participantAreaWidth = isChatPinned || isCaptionPinned ? 75 : 100;
-    const speakerWidth = participantAreaWidth * 0.75;
-    const thumbnailWidth = participantAreaWidth - speakerWidth;
+    // Speaker left/right: bounded column, so wide screens give the extra width to the pinned video
+    const thumbnailWidth = `clamp(var(--pinned-column-min, 200px), ${participantAreaWidth * 0.2}%, var(--pinned-column-max, 320px))`;
+    const speakerWidth = `calc(${participantAreaWidth}% - ${thumbnailWidth})`;
     // Fixed-size thumbnail strip: consistent tiles for any participant count on all devices,
     // growing by the buttons bar reserve when the strip touches the bottom of the screen
     const stripSize = 'var(--pinned-strip-size, 20vh)';
@@ -9069,9 +9079,9 @@ function toggleVideoPin(position) {
             break;
         case 'speaker-left':
         case 'vertical':
-            videoPinMediaContainer.style.width = speakerWidth + '%';
-            videoMediaContainer.style.left = speakerWidth + '%';
-            videoMediaContainer.style.width = thumbnailWidth + '%';
+            videoPinMediaContainer.style.width = speakerWidth;
+            videoMediaContainer.style.left = speakerWidth;
+            videoMediaContainer.style.width = thumbnailWidth;
             break;
         case 'speaker-top':
         case 'horizontal':
@@ -9081,9 +9091,9 @@ function toggleVideoPin(position) {
             videoPinMediaContainer.classList.add('no-bar-reserve');
             break;
         case 'speaker-right':
-            videoPinMediaContainer.style.left = thumbnailWidth + '%';
-            videoPinMediaContainer.style.width = speakerWidth + '%';
-            videoMediaContainer.style.width = thumbnailWidth + '%';
+            videoPinMediaContainer.style.left = thumbnailWidth;
+            videoPinMediaContainer.style.width = speakerWidth;
+            videoMediaContainer.style.width = thumbnailWidth;
             break;
         case 'speaker-1:1':
             elemDisplay(videoMediaContainer, false);
@@ -12673,6 +12683,8 @@ function setMySettingsBtn() {
         isButtonsBarOver = isKeepButtonsVisible = e.currentTarget.checked;
         lsSettings.keep_buttons_visible = isButtonsBarOver;
         lS.setSettings(lsSettings);
+        // Don't wait for the next auto-hide check: a hidden bar would otherwise stay hidden for up to 10s
+        if (isButtonsBarOver) setButtonsBarAndMenuVisible(true);
         syncKeepButtonsVisibleBtn();
         syncButtonsBarReserve();
         const status = isButtonsBarOver ? 'enabled' : 'disabled';
@@ -12684,6 +12696,8 @@ function setMySettingsBtn() {
         lsSettings.keep_video_buttons_visible = keep;
         lS.setSettings(lsSettings);
         syncKeepVideoButtonsVisible();
+        // Bring back headers hidden by the bar auto-hide right away
+        if (keep) toggleClassElements('navbar', 'flex');
         userLog('switch', `Video buttons always visible ${keep ? 'enabled' : 'disabled'}`, undefined, undefined, keep);
         playSound('switch');
     });
@@ -14091,10 +14105,19 @@ function showButtonsBarAndMenu() {
         (isMobileDevice && isMySettingsVisible)
     )
         return;
-    toggleClassElements('navbar', 'block');
-    toggleClassElements('videoPeerName', 'flex');
-    elemDisplay(bottomButtons, true, 'flex');
-    isButtonsVisible = true;
+    setButtonsBarAndMenuVisible(true);
+}
+
+/**
+ * Show/hide the buttons bar, peer names and video headers together
+ * @param {boolean} visible
+ */
+function setButtonsBarAndMenuVisible(visible) {
+    // "Keep video buttons visible": the video headers never auto-hide with the bar
+    if (visible || !lsSettings.keep_video_buttons_visible) toggleClassElements('navbar', visible ? 'flex' : 'none');
+    toggleClassElements('videoPeerName', visible ? 'block' : 'none');
+    elemDisplay(bottomButtons, visible, 'flex');
+    isButtonsVisible = visible;
 }
 
 /**
@@ -14102,17 +14125,9 @@ function showButtonsBarAndMenu() {
  */
 function checkButtonsBarAndMenu() {
     if (lsSettings.keep_buttons_visible) {
-        toggleClassElements('navbar', 'block');
-        toggleClassElements('videoPeerName', 'flex');
-        elemDisplay(bottomButtons, true, 'flex');
-        isButtonsVisible = true;
-    } else {
-        if (!isButtonsBarOver) {
-            toggleClassElements('navbar', 'none');
-            toggleClassElements('videoPeerName', 'none');
-            elemDisplay(bottomButtons, false);
-            isButtonsVisible = false;
-        }
+        setButtonsBarAndMenuVisible(true);
+    } else if (!isButtonsBarOver) {
+        setButtonsBarAndMenuVisible(false);
     }
     setTimeout(() => {
         checkButtonsBarAndMenu();
@@ -25074,7 +25089,7 @@ function showAbout() {
     Swal.fire({
         background: swBg,
         position: 'center',
-        title: brand.about?.title && brand.about.title.trim() !== '' ? brand.about.title : 'WebRTC P2P v2.4.37',
+        title: brand.about?.title && brand.about.title.trim() !== '' ? brand.about.title : 'WebRTC P2P v2.4.41',
         imageUrl: brand.about?.imageUrl && brand.about.imageUrl.trim() !== '' ? brand.about.imageUrl : images.about,
         customClass: { image: 'img-about' },
         html: renderRoomTemplate('tpl-about-modal', {
@@ -25337,17 +25352,6 @@ function bytesToSize(bytes) {
 }
 
 /**
- * Map volume level to a display color
- * @param {number} volume 0-100
- * @returns {string} hex color
- */
-function getVolumeColor(volume) {
-    if (volume >= 80) return '#FF0000'; // Red
-    if (volume >= 50) return '#FFA500'; // Orange
-    return '#19bb5c'; // Green
-}
-
-/**
  * Handle peer audio volume
  * @param {object} data peer audio
  */
@@ -25356,8 +25360,6 @@ function handlePeerVolume(data) {
 
     if (volume === 0) return;
 
-    const audioColorTmp = getVolumeColor(volume);
-
     markPeerSpeaking(peer_id);
     if (isSpeakingHighlight) handleSpeakingTile(peer_id + '_videoWrap');
     handleSpeakingParticipant(peer_id);
@@ -25365,22 +25367,21 @@ function handlePeerVolume(data) {
     if (!isAudioPitchBar) {
         const remotePeerAvatarImg = getId(peer_id + '_avatar');
         if (remotePeerAvatarImg) {
-            applyBoxShadowEffect(remotePeerAvatarImg, audioColorTmp, 100);
+            applyBoxShadowEffect(remotePeerAvatarImg, SPEAKING_RING);
         }
         const remotePeerVideo = getId(peer_id + '___video');
         if (remotePeerVideo && remotePeerVideo.classList.contains('videoCircle')) {
-            applyBoxShadowEffect(remotePeerVideo, audioColorTmp, 100);
+            applyBoxShadowEffect(remotePeerVideo, SPEAKING_RING);
         }
         return;
     }
 
     const remotePitchBar = getId(peer_id + '_pitch_bar');
     if (!remotePitchBar) return;
-    remotePitchBar.style.backgroundColor = audioColorTmp;
+    remotePitchBar.style.backgroundColor = SPEAKING_COLOR;
     remotePitchBar.style.height = volume + '%';
     clearTimeout(peerVolumeTimers[peer_id]);
     peerVolumeTimers[peer_id] = setTimeout(function () {
-        remotePitchBar.style.backgroundColor = '#19bb5c';
         remotePitchBar.style.height = '0%';
     }, 100);
 }
@@ -25394,25 +25395,22 @@ function handleMyVolume(data) {
 
     if (volume === 0) return;
 
-    const audioColorTmp = getVolumeColor(volume);
-
     if (isSpeakingHighlight) handleSpeakingTile('myVideoWrap');
 
     if (!isAudioPitchBar || !myPitchBar) {
         const localPeerAvatarImg = getId('myVideoAvatarImage');
         if (localPeerAvatarImg) {
-            applyBoxShadowEffect(localPeerAvatarImg, audioColorTmp, 100);
+            applyBoxShadowEffect(localPeerAvatarImg, SPEAKING_RING);
         }
         if (myVideo && myVideo.classList.contains('videoCircle')) {
-            applyBoxShadowEffect(myVideo, audioColorTmp, 100);
+            applyBoxShadowEffect(myVideo, SPEAKING_RING);
         }
         return;
     }
-    myPitchBar.style.backgroundColor = audioColorTmp;
+    myPitchBar.style.backgroundColor = SPEAKING_COLOR;
     myPitchBar.style.height = volume + '%';
     clearTimeout(myVolumeTimer);
     myVolumeTimer = setTimeout(function () {
-        myPitchBar.style.backgroundColor = '#19bb5c';
         myPitchBar.style.height = '0%';
     }, 100);
 }
@@ -25460,18 +25458,23 @@ function handleSpeakingParticipant(peerId, holdMs = 600) {
 }
 
 /**
- * Apply Box Shadow effect to element
+ * Apply a box shadow while volume updates keep arriving, held like the tile ring so it fades out once instead of
+ * flashing on every update
  * @param {object} element
- * @param {string} color
- * @param {integer} delay ms
+ * @param {string} boxShadow
+ * @param {integer} holdMs
  */
-function applyBoxShadowEffect(element, color, delay = 200) {
-    if (element) {
-        element.style.boxShadow = `0 0 20px ${color}`;
+function applyBoxShadowEffect(element, boxShadow, holdMs = 600) {
+    if (!element) return;
+    element.style.boxShadow = boxShadow;
+    clearTimeout(boxShadowTimers.get(element));
+    boxShadowTimers.set(
+        element,
         setTimeout(() => {
             element.style.boxShadow = 'none';
-        }, delay);
-    }
+            boxShadowTimers.delete(element);
+        }, holdMs)
+    );
 }
 
 /**
