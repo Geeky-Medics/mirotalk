@@ -223,6 +223,13 @@
     cursor: pointer;
 }
 
+/* "Keep video buttons visible" off: header buttons appear only while hovering/focusing the tile (hover devices only) */
+@media (hover: hover) and (pointer: fine) {
+    body.video-buttons-on-hover :has(> .navbar):not(:hover, :focus-within) > .navbar {
+        display: none !important;
+    }
+}
+
 #videoPinMediaContainer .navbar {
     padding: 5px 10px 5px 5px;
     gap: 3px;
@@ -306,6 +313,9 @@
 
 .video-drawing-canvas.video-drawing-active {
     pointer-events: auto;
+    /* Frame around the annotatable video area while a drawing tool is active (UI only, never in the stream) */
+    outline: 2px solid #38bdf8;
+    outline-offset: -2px;
 }
 
 .video-drawing-canvas.video-drawing-selecting {
@@ -330,7 +340,7 @@
 }
 
 .navbar button.video-drawing-tool-active {
-    color: #4caf50;
+    color: lime;
 }
 
 .video-drawing-toolbar {
