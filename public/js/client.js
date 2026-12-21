@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.4.61
+ * @version 2.4.67
  *
  */
 
@@ -914,6 +914,8 @@ let showChatOnMessage = true;
 let transcriptShowOnMsg = true;
 let transcriptSendToAll = true;
 let isChatPinned = false;
+let autoUnpinnedPanel = null; // 'chat' | 'caption': switched to full size because the window got too narrow
+let isChatAutoUnpinnedSidebarOpen = false;
 let isCaptionPinned = false;
 let chatSlideOutTimer = null;
 let captionSlideOutTimer = null;
@@ -9621,7 +9623,8 @@ function handleVideoZoomInOut(statusId, videoWrapId, zoomInBtnId, zoomOutBtnId, 
 
     function resetZoom(video) {
         zoom = 1;
-        video.style.transform = '';
+        video.style.scale = '';
+        video.style.translate = '';
         video.style.transformOrigin = 'center';
     }
 
@@ -9654,8 +9657,13 @@ function handleVideoZoomInOut(statusId, videoWrapId, zoomInBtnId, zoomOutBtnId, 
                 zoom *= scaleFactor;
                 zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
 
-                video.style.transformOrigin = `${cursorX}px ${cursorY}px`;
-                video.style.transform = `scale(${zoom})`;
+                // Zoom via `scale` + `translate` around the center origin (same as origin at the cursor),
+                // so the .mirror rotateY(180deg) still flips around the center and isn't overridden
+                const offsetX = (cursorX - video.offsetWidth / 2) * (1 - zoom);
+                const offsetY = (cursorY - video.offsetHeight / 2) * (1 - zoom);
+                video.style.transformOrigin = 'center';
+                video.style.translate = `${offsetX}px ${offsetY}px`;
+                video.style.scale = zoom;
                 video.style.cursor = zoom === 1 ? 'pointer' : zoomDirection;
             });
 
@@ -10193,6 +10201,7 @@ function setChatRoomBtn() {
 
     window.addEventListener('resize', () => {
         closeAllMsgerParticipantDropdownMenus();
+        fitPinnedPanelsToWindow();
         if (isChatRoomVisible) {
             if (isMobileDevice) {
                 if (isChatPinned) {
@@ -10473,7 +10482,7 @@ function setParticipantsBtn() {
         e.preventDefault();
         const openedChatForParticipants = !isChatRoomVisible;
 
-        if (!isMobileDevice && canBePinned()) {
+        if (!isMobileDevice && canChatBePinned()) {
             if (isCaptionPinned) {
                 userLog('toast', 'Please unpin the Caption that appears to be currently pinned');
                 return;
@@ -14252,18 +14261,30 @@ function toggleShareCard() {
 let shareCardBar = null;
 let shareCardFeedObserver = null;
 
-// The video stage, where the tiles are laid out (minus the bar reserve), so the card keeps to the bottom left
-// of the screen whatever the size and position of the tiles
+// The video stage, where the tiles and any pinned content are laid out (minus the bar reserve), so the card
+// keeps to the bottom left of the screen whatever the size and position of the tiles (e.g. a pinned screen share
+// on the left with the tiles in a strip on the right)
 function getShareCardFeedRect() {
-    const stage = getId('videoMediaContainer');
-    if (!stage) return { left: 0, right: window.innerWidth, bottom: window.innerHeight };
-    const rect = stage.getBoundingClientRect();
-    const style = getComputedStyle(stage);
     const margin = 5; // full-size tiles keep this margin inside the stage: line the card up with them
+    const rects = ['videoPinMediaContainer', 'videoMediaContainer']
+        .map(getId)
+        .filter(Boolean)
+        .map((stage) => {
+            const rect = stage.getBoundingClientRect();
+            if (!rect.width || !rect.height) return null;
+            const style = getComputedStyle(stage);
+            return {
+                left: rect.left + (parseFloat(style.paddingLeft) || 0) + margin,
+                right: rect.right - (parseFloat(style.paddingRight) || 0) - margin,
+                bottom: rect.bottom - (parseFloat(style.paddingBottom) || 0) - margin,
+            };
+        })
+        .filter(Boolean);
+    if (!rects.length) return { left: 0, right: window.innerWidth, bottom: window.innerHeight };
     return {
-        left: rect.left + (parseFloat(style.paddingLeft) || 0) + margin,
-        right: rect.right - (parseFloat(style.paddingRight) || 0) - margin,
-        bottom: rect.bottom - (parseFloat(style.paddingBottom) || 0) - margin,
+        left: Math.min(...rects.map((r) => r.left)),
+        right: Math.max(...rects.map((r) => r.right)),
+        bottom: Math.max(...rects.map((r) => r.bottom)),
     };
 }
 
@@ -14348,6 +14369,11 @@ function initShareCard() {
     if (window.ResizeObserver) {
         new ResizeObserver(positionShareCard).observe(bottomButtons);
         shareCardFeedObserver = new ResizeObserver(positionShareCard);
+        // Pinning (screen share, whiteboard...) shows and resizes the pin stage and the tiles stage
+        ['videoPinMediaContainer', 'videoMediaContainer'].forEach((id) => {
+            const stage = getId(id);
+            if (stage) shareCardFeedObserver.observe(stage);
+        });
     }
     // Tiles are added (and animate in) after the card may already be shown
     const feed = getId('videoMediaContainer');
@@ -14569,11 +14595,31 @@ function fillInvitePeopleDefaults(popup) {
     popup.querySelector('#invitePeopleTitle').value = getDefaultInviteTitle();
 }
 
+// Clicking the field or its icon again closes the open picker (flatpickr only closes on outside clicks).
+function bindInvitePickerToggle(picker) {
+    const wrap = picker?.input?.closest('.invite-people-picker');
+    if (!wrap || picker.isMobile) return;
+    let wasOpen = false;
+    // pointerdown runs before flatpickr's own touchstart/mousedown outside-click close.
+    wrap.addEventListener('pointerdown', () => (wasOpen = picker.isOpen), true);
+    wrap.addEventListener(
+        'click',
+        (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (wasOpen) return picker.close();
+            picker._input.focus();
+            picker.open();
+        },
+        true
+    );
+}
+
 // Dark flatpickr calendar and clock; the inputs keep 'YYYY-MM-DD' and 'HH:MM' for CalendarInvite.zonedTimeToUtc.
 function setupInvitePeoplePickers(popup, onChange) {
     if (typeof flatpickr !== 'function') return [];
     const hour12 = isLocaleHour12();
-    return [
+    const pickers = [
         flatpickr(popup.querySelector('#invitePeopleDate'), {
             dateFormat: 'Y-m-d',
             altInput: true,
@@ -14592,6 +14638,8 @@ function setupInvitePeoplePickers(popup, onChange) {
             onChange,
         }),
     ];
+    pickers.forEach(bindInvitePickerToggle);
+    return pickers;
 }
 
 function flashInviteCopied(button) {
@@ -16346,7 +16394,7 @@ function showChatRoomDraggable() {
 
     isChatRoomVisible = true;
 
-    if (!isMobileDevice && canBePinned() && pinChatByDefault && !isChatPinned && !isCaptionPinned) {
+    if (!isMobileDevice && canChatBePinned() && pinChatByDefault && !isChatPinned && !isCaptionPinned) {
         chatPin();
     }
 
@@ -16607,6 +16655,82 @@ function canBePinned() {
 }
 
 /**
+ * The pinned chat is 25% wide: below ~300px its header and participants list get cramped
+ * @returns boolean
+ */
+function canChatBePinned() {
+    return window.innerWidth >= 1200;
+}
+
+/**
+ * Pinned side panels that switch to full size when the window gets too narrow
+ */
+const pinnablePanels = {
+    chat: {
+        isOpen: () => isChatRoomVisible,
+        isPinned: () => isChatPinned,
+        canPin: () => canChatBePinned(),
+        unpin: () => {
+            isChatAutoUnpinnedSidebarOpen = msgerDraggable.classList.contains('msger-pinned-sidebar-open');
+            chatUnpin();
+            chatMaximize();
+        },
+        pin: () => {
+            elemDisplay(msgerMinBtn, false);
+            buttons.chat.showMaxBtn && elemDisplay(msgerMaxBtn, true);
+            chatPin();
+            if (isChatAutoUnpinnedSidebarOpen) {
+                msgerDraggable.classList.add('msger-pinned-sidebar-open');
+                msgerCPBtn.classList.add('active');
+                syncChatToolbarButtons();
+            }
+        },
+    },
+    caption: {
+        isOpen: () => isCaptionBoxVisible,
+        isPinned: () => isCaptionPinned,
+        canPin: () => canBePinned(),
+        unpin: () => {
+            captionUnpin();
+            captionMaximize();
+        },
+        pin: () => {
+            elemDisplay(captionMinBtn, false);
+            buttons.caption.showMaxBtn && elemDisplay(captionMaxBtn, true);
+            captionPin();
+        },
+    },
+};
+
+function clearAutoUnpinnedPanel(panel) {
+    if (autoUnpinnedPanel === panel) autoUnpinnedPanel = null;
+}
+
+/**
+ * On window resize: a pinned panel that gets too narrow switches to full size,
+ * and is pinned again once the window is wide enough.
+ */
+function fitPinnedPanelsToWindow() {
+    if (isMobileDevice) return;
+    for (const [name, panel] of Object.entries(pinnablePanels)) {
+        if (panel.isOpen() && panel.isPinned() && !panel.canPin()) {
+            autoUnpinnedPanel = name;
+            panel.unpin();
+            return;
+        }
+    }
+    const panel = pinnablePanels[autoUnpinnedPanel];
+    if (!panel) return;
+    if (!panel.isOpen()) {
+        autoUnpinnedPanel = null;
+        return;
+    }
+    if (!panel.canPin()) return;
+    autoUnpinnedPanel = null;
+    if (!isChatPinned && !isCaptionPinned) panel.pin();
+}
+
+/**
  * Toggle Chat Pin
  */
 function toggleChatPin() {
@@ -16614,6 +16738,7 @@ function toggleChatPin() {
         return userLog('toast', 'Please unpin the Caption that appears to be currently pinned');
     }
     isChatPinned ? chatUnpin() : chatPin();
+    clearAutoUnpinnedPanel('chat');
     playSound('click');
 }
 
@@ -16770,6 +16895,7 @@ function toggleCaptionPin() {
         return userLog('toast', 'Please unpin the Chat that appears to be currently pinned');
     }
     isCaptionPinned ? captionUnpin() : captionPin();
+    clearAutoUnpinnedPanel('caption');
     playSound('click');
 }
 
@@ -16950,6 +17076,7 @@ function hideChatRoomAndEmojiPicker() {
     if (isChatGifVisible) setChatGifOpen(false);
     if (isChatTranslateVisible) setChatTranslateOpen(false);
     isChatRoomVisible = false;
+    clearAutoUnpinnedPanel('chat');
     isParticipantsVisible = false;
     isChatOpenedByParticipantsBtn = false;
     isChatEmojiVisible = false;
@@ -16976,6 +17103,7 @@ function hideCaptionBox() {
     captionIcon.className = 'fas fa-closed-captioning';
 
     isCaptionBoxVisible = false;
+    clearAutoUnpinnedPanel('caption');
 }
 
 /**
@@ -22434,13 +22562,16 @@ function formatAcceptedFileTypes(accept = '*') {
  * @returns {Promise<File|null>}
  */
 async function openFilePickerModal(config) {
+    // Drag and drop isn't available on touch-only devices (phones/tablets).
+    const isTouchOnly = window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
     const {
         title,
         accept = '*',
         confirmButtonText = 'OK',
-        emptyStateTitle = 'Drop file here',
-        emptyStateSubtitle = 'or browse from your device',
-        helperText = `Supports ${formatAcceptedFileTypes(accept)}`,
+        emptyStateTitle = isTouchOnly ? 'Choose a file to share' : 'Drag and drop a file',
+        emptyStateSubtitle = isTouchOnly ? 'Tap to browse from your device' : 'or click to browse from your device',
+        // Only mention accepted types when restricted; "any file type" adds no information.
+        helperText = !accept || accept === '*' ? '' : `Supports ${formatAcceptedFileTypes(accept)}`,
     } = config;
 
     let selectedFile = null;
@@ -22500,7 +22631,7 @@ async function openFilePickerModal(config) {
                 dropzone.classList.remove('has-file', 'is-dragover');
                 dropzoneTitle.textContent = emptyStateTitle;
                 dropzoneSubtitle.textContent = emptyStateSubtitle;
-                browseBtn.textContent = 'Browse files';
+                browseBtn.textContent = 'Browse file';
                 confirmButton.disabled = true;
                 Swal.resetValidationMessage();
             };
@@ -22519,7 +22650,9 @@ async function openFilePickerModal(config) {
                 dropzone.classList.add('has-file');
                 dropzone.classList.remove('is-dragover');
                 dropzoneTitle.textContent = 'File ready';
-                dropzoneSubtitle.textContent = 'Drop another file here or browse to replace it';
+                dropzoneSubtitle.textContent = isTouchOnly
+                    ? 'Tap to choose another file'
+                    : 'Drop another file here or browse to replace it';
                 browseBtn.textContent = 'Browse another file';
                 Swal.resetValidationMessage();
                 confirmButton.disabled = false;
@@ -23990,10 +24123,6 @@ async function selectFileToShare(peer_id, broadcast = false, peerName = '') {
         title: `Share file${targetLabel}`,
         accept: fileSharingInput,
         confirmButtonText: 'Send',
-        helperText:
-            fileSharingInput === '*'
-                ? 'Any file type supported'
-                : `Supports ${formatAcceptedFileTypes(fileSharingInput)}`,
     });
 
     if (file) sendFileInformations(file, peer_id, broadcast, peerName);
@@ -25345,7 +25474,7 @@ function showAbout() {
     Swal.fire({
         background: swBg,
         position: 'center',
-        title: brand.about?.title && brand.about.title.trim() !== '' ? brand.about.title : 'WebRTC P2P v2.4.61',
+        title: brand.about?.title && brand.about.title.trim() !== '' ? brand.about.title : 'WebRTC P2P v2.4.67',
         imageUrl: brand.about?.imageUrl && brand.about.imageUrl.trim() !== '' ? brand.about.imageUrl : images.about,
         customClass: { image: 'img-about' },
         html: renderRoomTemplate('tpl-about-modal', {
