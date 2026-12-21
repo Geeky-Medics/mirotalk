@@ -1636,7 +1636,8 @@ body {
     #bottomButtons #audioMenu,
     #bottomButtons #videoMenu,
     #bottomButtons #settingsExtraMenu,
-    #bottomButtons #participantsActionsMenu {
+    #bottomButtons #participantsActionsMenu,
+    #bottomButtons #participantViewMenu {
         min-width: unset;
         width: auto !important;
         max-width: 90vw !important;
@@ -1655,7 +1656,8 @@ body {
     #bottomButtons #audioMenu,
     #bottomButtons #videoMenu,
     #bottomButtons #settingsExtraMenu,
-    #bottomButtons #participantsActionsMenu {
+    #bottomButtons #participantsActionsMenu,
+    #bottomButtons #participantViewMenu {
         width: max-content !important;
         right: auto !important;
         left: 50% !important;
@@ -2896,6 +2898,40 @@ body {
 .msger-header-options > button:hover {
     background: var(--right-msg-bg);
     transform: translateY(-1px);
+}
+
+/* Invite button in the participants headers: a labelled pill instead of the square icon buttons */
+.msger-header-options > button.msger-invite-btn {
+    width: auto !important;
+    gap: 8px;
+    padding: 0 14px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.msger-invite-btn i {
+    font-size: 0.85rem;
+}
+
+.empty-participants-invite {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 20px 10px 16px;
+    color: #fff;
+    background: var(--swal-confirm-bg, #315bd6);
+    border: 0;
+    border-radius: 999px;
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: filter 0.15s ease;
+}
+
+.empty-participants-invite:hover {
+    filter: brightness(1.12);
 }
 
 /* Participants toggle button in header */
@@ -4654,25 +4690,217 @@ button {
 }
 
 /*--------------------------------------------------------------
-# Room QR
+# "Your meeting's ready" share card (left/bottom set in JS: inside the video feed, clear of the buttons bar)
 --------------------------------------------------------------*/
 
-#qrRoomContainer {
+.share-card {
+    z-index: 13;
+    position: fixed;
+    left: 16px;
+    bottom: 96px;
     display: flex;
-    justify-content: center;
+    box-sizing: border-box;
+    width: min(360px, calc(100vw - 32px));
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px 20px 20px;
+    color: #fff;
+    background: var(--body-bg);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 18px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+    animation: share-card-in 0.2s ease-out;
+}
+
+.share-card[hidden],
+.share-card-qr[hidden] {
+    display: none;
+}
+
+.share-card-header {
+    display: flex;
     align-items: center;
+    justify-content: space-between;
+    gap: 12px;
 }
 
-.share-room-modal-highlight {
-    color: rgb(8, 189, 89);
+.share-card-header h2 {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 600;
+    line-height: 1.3;
 }
 
-.share-room-modal-description {
-    max-width: 440px;
-    margin-inline: auto;
+.share-card button {
+    margin: 0;
+    font: inherit;
+    cursor: pointer;
+}
+
+.share-card-icon-btn {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    color: rgba(255, 255, 255, 0.7);
     background: transparent;
-    color: rgba(255, 255, 255, 0.85);
-    line-height: 1.5;
+    border: 0;
+    border-radius: 50%;
+    transition:
+        background 0.15s ease,
+        color 0.15s ease;
+}
+
+.share-card-icon-btn:hover,
+.share-card-icon-btn.is-open {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.share-card-icon-btn.copied {
+    color: var(--ds-success, #22c55e);
+}
+
+.share-card-invite {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 20px 10px 16px;
+    color: #fff;
+    background: var(--swal-confirm-bg, #315bd6);
+    border: 0;
+    border-radius: 999px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: filter 0.15s ease;
+}
+
+.share-card-invite:hover {
+    filter: brightness(1.12);
+}
+
+.share-card-text {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.88rem;
+    line-height: 1.45;
+}
+
+.share-card-link {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 4px 4px 14px;
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+}
+
+.share-card-link span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 0.88rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    user-select: all;
+}
+
+.share-card-qr {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+/* Dark modules on white whatever the theme: inverted codes don't scan with every phone camera */
+#qrRoom {
+    width: 168px;
+    height: 168px;
+    padding: 6px;
+    background: #fff;
+    border-radius: 12px;
+    image-rendering: pixelated;
+}
+
+.share-card-qr figcaption {
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.8rem;
+}
+
+.share-card-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.share-card .share-card-action {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 14px;
+    color: rgba(255, 255, 255, 0.78);
+    text-align: left;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    font-size: 0.88rem;
+    font-weight: 500;
+    transition:
+        background 0.15s ease,
+        color 0.15s ease;
+}
+
+.share-card-action:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.share-card-action > .fa-calendar-days {
+    color: #1d8ecd;
+}
+
+.share-card-action-chevron {
+    margin-left: auto;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.75rem;
+}
+
+.share-card button:focus-visible {
+    outline: 2px solid var(--ds-brand-300, #8aa9ff);
+    outline-offset: 2px;
+}
+
+/* Scanning your own screen makes no sense on a phone or tablet */
+@media (hover: none) and (pointer: coarse) {
+    .share-card-qr-toggle,
+    .share-card-qr {
+        display: none !important;
+    }
+}
+
+@media (max-width: 560px) {
+    .share-card {
+        right: 12px;
+        width: auto;
+    }
+}
+
+@keyframes share-card-in {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .share-card {
+        animation: none;
+    }
 }
 
 #qrRoomPopupContainer {
@@ -4859,6 +5087,8 @@ button {
         display: none !important;
     }
     #bottomButtons {
+        /* 8 buttons (mic, camera, hand, chat, participants, view, settings, leave) + 2 chevrons fit one row down to ~420px */
+        --compact-btn-width: clamp(26px, calc((100vw - 114px) / 8), 38px);
         gap: 0.3rem;
         padding: 3px;
         border-radius: 14px;
@@ -4875,10 +5105,10 @@ button {
         flex-shrink: 0;
     }
     #bottomButtons button {
-        width: 38px;
+        width: var(--compact-btn-width);
         height: 38px;
         font-size: 0.95rem;
-        padding: 8px;
+        padding: 8px 0;
         margin: 0 1px;
     }
     #bottomButtons .device-dropdown-toggle {
@@ -4889,12 +5119,13 @@ button {
         font-size: 0.8rem;
     }
     #bottomButtons:not([data-position='vertical']) #leaveRoomBtn {
-        width: 48px;
+        width: calc(var(--compact-btn-width) + 10px);
     }
 }
 
 @media screen and (max-width: 360px) {
     #bottomButtons {
+        --compact-btn-width: clamp(26px, calc((100vw - 96px) / 8), 38px);
         gap: 0.15rem;
         padding: 2px;
     }
@@ -7036,186 +7267,474 @@ html body.swal2-toast-shown .swal2-container.swal2-top-end > .swal2-popup {
     color: rgba(255, 255, 255, 0.5);
 }
 
-.email-invitation-date-field {
-    margin: 1rem auto 0;
-    max-width: 360px;
-    text-align: left;
+/* flatpickr dark look on top of themes/airbnb.css (loaded after this file, hence the "html body" prefix) */
+html body .flatpickr-calendar {
+    --fp-bg: #1e1e21;
+    --fp-line: rgba(255, 255, 255, 0.08);
+    --fp-hover: rgba(255, 255, 255, 0.1);
+    --fp-accent: #1d8ecd;
+    --fp-selected: rgba(29, 142, 205, 0.28);
+    color-scheme: dark;
+    color: #fff;
+    background: var(--fp-bg);
+    box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.12),
+        0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
-.email-invitation-date-field label {
-    display: block;
-    margin-bottom: 8px;
+html body .flatpickr-calendar.arrowTop::before {
+    border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+
+html body .flatpickr-calendar.arrowTop::after {
+    border-bottom-color: var(--fp-bg);
+}
+
+html body .flatpickr-calendar.arrowBottom::before {
+    border-top-color: rgba(255, 255, 255, 0.12);
+}
+
+html body .flatpickr-calendar.arrowBottom::after {
+    border-top-color: var(--fp-bg);
+}
+
+html body .flatpickr-calendar .flatpickr-month,
+html body .flatpickr-calendar .flatpickr-prev-month,
+html body .flatpickr-calendar .flatpickr-next-month {
     color: #fff;
-    font-size: 0.9rem;
+    fill: #fff;
+}
+
+html body .flatpickr-calendar .flatpickr-prev-month:hover svg,
+html body .flatpickr-calendar .flatpickr-next-month:hover svg {
+    fill: var(--fp-accent);
+}
+
+html body .flatpickr-calendar .flatpickr-monthDropdown-months:hover,
+html body .flatpickr-calendar .numInputWrapper:hover,
+html body .flatpickr-calendar .numInputWrapper span:hover {
+    background: var(--fp-hover);
+}
+
+html body .flatpickr-calendar .flatpickr-monthDropdown-month {
+    background-color: var(--fp-bg);
+}
+
+html body .flatpickr-calendar .numInputWrapper span.arrowUp::after {
+    border-bottom-color: rgba(255, 255, 255, 0.7);
+}
+
+html body .flatpickr-calendar .numInputWrapper span.arrowDown::after {
+    border-top-color: rgba(255, 255, 255, 0.7);
+}
+
+html body .flatpickr-calendar span.flatpickr-weekday {
+    color: rgba(255, 255, 255, 0.55);
+}
+
+html body .flatpickr-calendar span.flatpickr-day {
+    border-color: var(--fp-line);
+    border-right-color: transparent;
+    color: #fff;
+}
+
+html body .flatpickr-calendar span.flatpickr-day:hover,
+html body .flatpickr-calendar span.flatpickr-day:focus {
+    border-color: var(--fp-line);
+    background: var(--fp-hover);
+}
+
+html body .flatpickr-calendar span.flatpickr-day.prevMonthDay,
+html body .flatpickr-calendar span.flatpickr-day.nextMonthDay {
+    color: rgba(255, 255, 255, 0.3);
+}
+
+html body .flatpickr-calendar span.flatpickr-day.flatpickr-disabled {
+    border-color: var(--fp-line);
+    color: rgba(255, 255, 255, 0.18);
+    background: transparent;
+}
+
+html body .flatpickr-calendar span.flatpickr-day.today:not(.selected) {
+    border-bottom-color: var(--fp-accent);
+}
+
+html body .flatpickr-calendar span.flatpickr-day.today:not(.selected):hover {
+    border-color: var(--fp-accent);
+    color: #fff;
+    background: var(--fp-hover);
+}
+
+html body .flatpickr-calendar span.flatpickr-day.selected,
+html body .flatpickr-calendar span.flatpickr-day.selected:hover {
+    border-color: var(--fp-accent);
+    color: #fff;
+    background: var(--fp-selected);
+    box-shadow: inset 0 0 0 1px var(--fp-accent);
     font-weight: 600;
 }
 
-.email-invitation-date-control {
-    position: relative;
+html body .flatpickr-calendar.hasTime .flatpickr-time {
+    border-top-color: var(--fp-line);
 }
 
-.email-invitation-date-control i {
+html body .flatpickr-calendar .flatpickr-time input,
+html body .flatpickr-calendar .flatpickr-time .flatpickr-time-separator,
+html body .flatpickr-calendar .flatpickr-time .flatpickr-am-pm {
+    color: #fff;
+}
+
+html body .flatpickr-calendar .flatpickr-time input:hover,
+html body .flatpickr-calendar .flatpickr-time input:focus,
+html body .flatpickr-calendar .flatpickr-time .flatpickr-am-pm:hover,
+html body .flatpickr-calendar .flatpickr-time .flatpickr-am-pm:focus {
+    background: var(--fp-hover);
+}
+
+/* Invite people (link, QR, add to calendar, email) */
+
+.swal2-popup.invite-people-popup {
+    width: min(500px, calc(100vw - 24px));
+    padding: 0 0 20px;
+}
+
+.invite-people-popup .swal2-title {
+    padding: 22px 56px 0 24px;
+    font-size: 1.25rem;
+    text-align: left;
+}
+
+.invite-people-popup .swal2-html-container {
+    margin: 12px 24px 0;
+    padding: 0;
+    overflow: visible;
+    text-align: left;
+}
+
+.invite-people-popup .swal2-validation-message {
+    margin: 12px 24px 0;
+}
+
+.invite-people {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    color: #fff;
+    font-size: 0.88rem;
+}
+
+.invite-people-note {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.88rem;
+    line-height: 1.45;
+}
+
+.invite-people-link {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 4px 4px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.invite-people-link span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 0.95rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    user-select: all;
+}
+
+.invite-people button,
+.invite-people a {
+    font: inherit;
+    cursor: pointer;
+}
+
+.invite-people-icon-btn {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    color: rgba(255, 255, 255, 0.7);
+    border-radius: 50%;
+    background: transparent;
+    transition:
+        background 0.15s ease,
+        color 0.15s ease;
+}
+
+.invite-people-icon-btn:hover,
+.invite-people-icon-btn.active {
+    color: #fff;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.invite-people-icon-btn.copied,
+.invite-people-action.copied i {
+    color: var(--ds-success, #22c55e);
+}
+
+.invite-people-qr {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.invite-people-qr[hidden] {
+    display: none;
+}
+
+/* Dark modules on white whatever the theme: inverted codes don't scan with every phone camera */
+#invitePeopleQrCanvas {
+    width: 168px;
+    height: 168px;
+    padding: 6px;
+    border-radius: 10px;
+    background: #ffffff;
+    image-rendering: pixelated;
+}
+
+.invite-people-qr figcaption {
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.8rem;
+}
+
+.invite-people-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.invite-people-section h3 {
+    margin: 0;
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.invite-people-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+}
+
+.invite-people-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+}
+
+.invite-people-field-wide {
+    grid-column: 1 / -1;
+}
+
+.invite-people-field > span:first-child {
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.88rem;
+}
+
+/* flatpickr date / time field with a calendar or clock icon on the right */
+.invite-people-picker {
+    position: relative;
+    display: block;
+}
+
+.invite-people .invite-people-picker input {
+    padding-right: 38px;
+    cursor: pointer;
+}
+
+.invite-people-picker i {
     position: absolute;
     top: 50%;
-    left: 16px;
-    z-index: 1;
-    color: #1d8ecd;
+    right: 14px;
+    color: rgba(255, 255, 255, 0.7);
     pointer-events: none;
     transform: translateY(-50%);
 }
 
-.email-invitation-date-control input {
-    width: 100%;
-    min-height: 48px;
-    padding: 0 16px 0 46px;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    border-radius: 12px;
-    outline: none;
-    color: #fff;
-    background: rgba(255, 255, 255, 0.08);
-    cursor: pointer;
-    box-sizing: border-box;
+.invite-people-picker:hover i,
+.invite-people-picker:focus-within i {
+    color: #1d8ecd;
 }
 
-.email-invitation-date-control input::placeholder {
+.invite-people input,
+.invite-people select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 8px;
+    outline: none;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.06);
+    font: inherit;
+    font-size: 0.95rem;
+    color-scheme: dark;
+    text-overflow: ellipsis;
+    transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease;
+}
+
+.invite-people select {
+    cursor: pointer;
+}
+
+.invite-people select option {
+    color: #fff;
+    background: #1e1e1e;
+}
+
+.invite-people input::placeholder {
     color: rgba(255, 255, 255, 0.7);
 }
 
-.email-invitation-date-control input:hover,
-.email-invitation-date-control input:focus {
+.invite-people input:hover,
+.invite-people select:hover {
     border-color: #1d8ecd;
-    background: rgba(255, 255, 255, 0.12);
 }
 
-.email-invitation-date-control input:focus-visible {
-    box-shadow: 0 0 0 3px rgba(29, 142, 205, 0.2);
+.invite-people input:focus,
+.invite-people select:focus {
+    border-color: #1d8ecd;
+    box-shadow: 0 0 0 3px rgba(29, 142, 205, 0.25);
 }
 
-.email-invitation-field-title {
-    display: block;
-    margin-bottom: 8px;
-    color: #fff;
-    font-size: 0.9rem;
-    font-weight: 600;
+.invite-people input[aria-invalid='true'] {
+    border-color: var(--ds-danger, #e74c3c);
 }
 
-.email-invitation-duration-presets {
+.invite-people-when.invalid {
+    color: var(--ds-danger, #e74c3c);
+}
+
+.invite-people-actions {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
 }
 
-.email-invitation-date-field .email-invitation-duration-chip {
-    position: relative;
+.invite-people-action {
     display: flex;
-    min-width: 0;
-    margin: 0;
-    font-weight: 500;
-    cursor: pointer;
-}
-
-.email-invitation-duration-chip.is-custom {
-    grid-column: 1 / -1;
-}
-
-.email-invitation-duration-chip input {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    opacity: 0;
-    pointer-events: none;
-}
-
-.email-invitation-duration-chip span {
-    display: flex;
-    flex: 1;
     align-items: center;
-    justify-content: center;
-    min-height: 38px;
-    padding: 4px 10px;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    border-radius: 999px;
+    gap: 10px;
+    min-width: 0;
+    min-height: 42px;
+    padding: 0 14px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 8px;
     color: #fff;
-    background: rgba(255, 255, 255, 0.08);
-    font-size: 0.88rem;
-    line-height: 1.2;
-    text-align: center;
-    box-sizing: border-box;
+    background: transparent;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
     transition:
         background 0.15s ease,
         border-color 0.15s ease;
 }
 
-.email-invitation-duration-chip:hover span {
-    border-color: #1d8ecd;
-    background: rgba(255, 255, 255, 0.12);
+.invite-people-action span {
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
-.email-invitation-duration-chip input:checked + span {
+.invite-people-action i {
+    width: 16px;
+    color: rgba(255, 255, 255, 0.78);
+    text-align: center;
+}
+
+.invite-people-action:hover {
+    color: #fff;
     border-color: #1d8ecd;
-    background: rgba(29, 142, 205, 0.28);
-    box-shadow: inset 0 0 0 1px #1d8ecd;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.invite-people-action:disabled,
+.invite-people-action[aria-disabled='true'] {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.invite-people-email {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+}
+
+.invite-people-email-row {
+    display: flex;
+    gap: 10px;
+}
+
+.invite-people-email-row input {
+    flex: 1;
+}
+
+.invite-people-send {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 20px;
+    border: 0;
+    color: #fff;
+    border-radius: 8px;
+    background: var(--swal-confirm-bg, #315bd6);
     font-weight: 600;
 }
 
-.email-invitation-duration-chip input:checked + span::before {
-    content: '\2713';
-    content: '\2713' / '';
-    margin-right: 6px;
+.invite-people-send:hover {
+    filter: brightness(1.12);
 }
 
-.email-invitation-duration-chip input:focus-visible + span {
-    box-shadow: 0 0 0 3px rgba(29, 142, 205, 0.2);
+.invite-people-send:disabled {
+    opacity: 0.45;
+    cursor: default;
 }
 
-.email-invitation-duration-chip input:checked:focus-visible + span {
-    box-shadow:
-        inset 0 0 0 1px #1d8ecd,
-        0 0 0 3px rgba(29, 142, 205, 0.2);
+.invite-people button:focus-visible,
+.invite-people a:focus-visible {
+    outline: 2px solid var(--ds-brand-300, #8aa9ff);
+    outline-offset: 2px;
 }
 
-.email-invitation-duration-custom {
-    display: flex;
-    gap: 12px;
-    margin-top: 12px;
+/* Scanning your own screen makes no sense on a phone or tablet */
+@media (hover: none) and (pointer: coarse) {
+    .invite-people-qr-toggle,
+    .invite-people-qr {
+        display: none !important;
+    }
 }
 
-.email-invitation-duration-custom[hidden] {
-    display: none;
-}
-
-.email-invitation-date-field .email-invitation-duration-select {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    font-weight: 500;
-}
-
-.email-invitation-duration-select select {
-    flex: 1;
-    min-width: 0;
-    min-height: 44px;
-    padding: 0 12px;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    border-radius: 8px;
-    outline: none;
-    color: #fff;
-    background: rgba(255, 255, 255, 0.08);
-    cursor: pointer;
-}
-
-.email-invitation-duration-select select option {
-    color: #fff;
-    background: #1e1e1e;
-}
-
-.email-invitation-duration-select select:hover,
-.email-invitation-duration-select select:focus {
-    border-color: #1d8ecd;
-    background: rgba(255, 255, 255, 0.12);
-    box-shadow: 0 0 0 3px rgba(29, 142, 205, 0.2);
+@media (max-width: 420px) {
+    .invite-people-fields,
+    .invite-people-actions {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 .swal2-file {
