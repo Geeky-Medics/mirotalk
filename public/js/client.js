@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.4.68
+ * @version 2.4.72
  *
  */
 
@@ -795,6 +795,7 @@ let useVideo = true; // User allow for camera usage
 let isEnumerateVideoDevices = false;
 let isEnumerateAudioDevices = false;
 let mediaErrors = { audio: null, video: null }; // last getUserMedia error name per device type
+let unusableSavedDevices = { audio: false, video: false }; // saved device is present but could not be opened (busy)
 let isRetryingMedia = false;
 
 // video/audio player
@@ -2809,6 +2810,8 @@ async function whoAreYou() {
 
     initVideoSelect.onchange = async () => {
         await changeInitCamera(initVideoSelect.value);
+        // Don't remember a camera that failed to start
+        if (!useVideo) return;
         await handleLocalCameraMirror();
         videoSelect.selectedIndex = initVideoSelect.selectedIndex;
         refreshLsDevices();
@@ -2900,6 +2903,9 @@ async function loadLocalStorage() {
     const localStorageDevices = lS.getLocalStorageDevices();
     console.log('12. Get Local Storage Devices before', localStorageDevices);
     if (localStorageDevices) {
+        // Enumeration selected the device that actually opened
+        const openedMicrophone = audioInputSelect.value;
+        const openedVideo = videoSelect.value;
         //
         const initMicrophoneExist = selectOptionByValueExist(initMicrophoneSelect, localStorageDevices.audio.select);
         const initSpeakerExist = selectOptionByValueExist(initSpeakerSelect, localStorageDevices.speaker.select);
@@ -2915,9 +2921,8 @@ async function loadLocalStorage() {
         });
 
         if (!initMicrophoneExist || !audioInputExist) {
-            console.log('12.1 Audio devices seems changed, use default index 0');
-            initMicrophoneSelect.selectedIndex = 0;
-            audioInputSelect.selectedIndex = 0;
+            // Enumeration may have selected a working fallback because the default device was busy.
+            console.log('12.1 Keep enumerated microphone');
             refreshLsDevices();
         }
 
@@ -2939,10 +2944,18 @@ async function loadLocalStorage() {
         });
 
         if (!initVideoExist || !videoExist) {
-            console.log('12.3 Video devices seems changed, use default index 0');
-            initVideoSelect.selectedIndex = 0;
-            videoSelect.selectedIndex = 0;
+            console.log('12.3 Keep enumerated camera');
             refreshLsDevices();
+        }
+
+        // A saved device that is busy stays the preference (it is tried first next time), but the working one is used now
+        if (initMicrophoneExist && audioInputExist && unusableSavedDevices.audio && openedMicrophone) {
+            console.log('12.3.1 Saved microphone not usable, keep the working one', openedMicrophone);
+            selectDeviceInSelects([audioInputSelect, initMicrophoneSelect], openedMicrophone);
+        }
+        if (initVideoExist && videoExist && unusableSavedDevices.video && openedVideo) {
+            console.log('12.3.2 Saved camera not usable, keep the working one', openedVideo);
+            selectDeviceInSelects([videoSelect, initVideoSelect], openedVideo);
         }
 
         //
@@ -3871,7 +3884,8 @@ async function changeInitCamera(deviceId) {
                 await updateInitLocalVideoMediaStream(camStream);
             } catch (fallbackErr) {
                 console.error('Error accessing init video device with default constraints', fallbackErr);
-                reloadBrowser(err);
+                // The camera can become unavailable after enumeration (e.g. busy): allow joining without it or retrying
+                setInitCameraUnavailable(fallbackErr);
             }
         });
 
@@ -3909,19 +3923,34 @@ async function changeInitCamera(deviceId) {
     }
 
     /**
-     * Something going wrong
+     * Mark the camera as unavailable, the pre-join notice offers a retry
      * @param {object} err
      */
-    function reloadBrowser(err) {
+    function setInitCameraUnavailable(err) {
         console.error('[Error] changeInitCamera', err);
-        userLog('error', 'Error while swapping init camera' + err);
-        initVideoSelect.selectedIndex = 0;
-        videoSelect.selectedIndex = 0;
-        refreshLsDevices();
-        // Refresh page...
-        setTimeout(function () {
-            location.reload();
-        }, 3000);
+        useVideo = false;
+        myVideoStatus = false;
+        handleMediaError('video', err);
+        setMediaButtonsClass([
+            { element: initVideoBtn, status: false, mediaType: 'video' },
+            { element: videoBtn, status: false, mediaType: 'video' },
+        ]);
+        setTippy(initVideoBtn, 'My video is disabled', 'top');
+        setMyVideoStatus(false);
+        updateBackgroundControls();
+        elemDisplay(initVideoSelect, false);
+        const initVideoLoader = getId('initVideoLoader');
+        if (initVideoLoader) initVideoLoader.style.display = 'none';
+        // A pre-join screen share owns the preview: keep it
+        if (!isScreenStreaming) {
+            initStream = null;
+            displayElements([
+                { element: initVideo, display: false },
+                { element: initVideoMirrorBtn, display: false },
+            ]);
+            initVideoOffShow();
+        }
+        updateMediaUnavailableUI();
     }
 }
 
@@ -5926,6 +5955,19 @@ async function initEnumerateVideoDevices() {
  * @throws the error of the default device when no device could be opened
  */
 async function getUserMediaWithDeviceFallback(kind, getConstraints) {
+    // Try the saved device first; if it is missing or busy, the default and then the other devices are used
+    const type = kind === 'audioinput' ? 'audio' : 'video';
+    const savedDeviceId = lS.getLocalStorageDevices()?.[type]?.select;
+    unusableSavedDevices[type] = false;
+    if (savedDeviceId) {
+        try {
+            return await navigator.mediaDevices.getUserMedia(getConstraints(savedDeviceId));
+        } catch (err) {
+            if (['NotAllowedError', 'PermissionDeniedError', 'TypeError'].includes(err.name)) throw err;
+            unusableSavedDevices[type] = true;
+            console.warn(`Saved ${kind} unavailable [${err.name}]`);
+        }
+    }
     try {
         return await navigator.mediaDevices.getUserMedia(getConstraints());
     } catch (err) {
@@ -5939,7 +5981,9 @@ async function getUserMediaWithDeviceFallback(kind, getConstraints) {
         } catch (enumErr) {
             console.warn('Unable to enumerate devices', enumErr);
         }
-        const candidates = devices.filter((d) => d.kind === kind && d.deviceId && d.deviceId !== 'default');
+        const candidates = devices.filter(
+            (d) => d.kind === kind && d.deviceId && d.deviceId !== 'default' && d.deviceId !== savedDeviceId
+        );
         for (const device of candidates) {
             try {
                 const stream = await navigator.mediaDevices.getUserMedia(getConstraints(device.deviceId));
@@ -14959,6 +15003,8 @@ async function handleVideo(e, init, force = null) {
         init
             ? await changeInitCamera(initVideoSelect.value) // Resume the video track for the init camera (camera LED on)
             : await changeLocalCamera(videoSelect.value); // Resume the video track for the local camera (camera LED on)
+        // The init camera failed to start and is now marked unavailable
+        if (!useVideo) return;
     }
 
     setMyVideoStatus(videoStatus);
@@ -25476,7 +25522,7 @@ function showAbout() {
     Swal.fire({
         background: swBg,
         position: 'center',
-        title: brand.about?.title && brand.about.title.trim() !== '' ? brand.about.title : 'WebRTC P2P v2.4.68',
+        title: brand.about?.title && brand.about.title.trim() !== '' ? brand.about.title : 'WebRTC P2P v2.4.70',
         imageUrl: brand.about?.imageUrl && brand.about.imageUrl.trim() !== '' ? brand.about.imageUrl : images.about,
         customClass: { image: 'img-about' },
         html: renderRoomTemplate('tpl-about-modal', {
