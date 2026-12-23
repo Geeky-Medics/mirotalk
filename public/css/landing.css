@@ -3373,7 +3373,7 @@ ul.pricing-item-features-list li {
     height: 1024px;
     /* background-image: url(../images/illustration-section-01.svg); */
     /* background-image: url(../images/bg.svg); */
-    background-image: url(../images/header.png);
+    background-image: url(../images/header.webp);
     background-repeat: no-repeat;
     background-size: cover; /*auto*/
     left: 50%;
@@ -4370,11 +4370,6 @@ body {
     cursor: pointer;
 }
 
-.powered-by {
-    text-align: center;
-    color: grey;
-}
-
 .loading-img {
     width: 400px;
 }
@@ -5243,6 +5238,53 @@ a:focus-visible {
     line-height: 1.65;
 }
 
+.features-more-title {
+    margin: 72px 0 24px;
+    color: var(--landing-text);
+    font-size: 24px;
+}
+
+.features-more {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 28px 32px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    text-align: start;
+}
+
+.features-more li {
+    display: flex;
+    gap: 16px;
+    margin: 0;
+}
+
+.features-more img {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    padding: 8px;
+    object-fit: contain;
+    border: 1px solid var(--landing-border);
+    border-radius: 8px;
+    background: var(--landing-surface);
+}
+
+.features-more h4 {
+    margin: 0 0 4px;
+    color: var(--landing-text);
+    font-size: 17px;
+    line-height: 1.4;
+}
+
+.features-more p {
+    margin: 0;
+    color: var(--landing-text-muted);
+    font-size: 15px;
+    line-height: 1.55;
+}
+
 @media (min-width: 1024px) {
     .features-tiles .tiles-item {
         flex: 1 1 calc((100% - 40px) / 3);
@@ -5298,6 +5340,44 @@ a:focus-visible {
 .support-card:hover {
     border: 0 !important;
     background-image: radial-gradient(circle at bottom, #000000 0%, #000000 0%, #0e0e0e 100%) !important;
+}
+
+/* Powered by, sponsors and advertisers read as one block, logos centered */
+.clients-title {
+    margin: 24px 0 0;
+    color: var(--landing-text);
+    font-size: 32px;
+    text-align: center;
+}
+
+.clients-title-small {
+    color: var(--landing-text-muted);
+    font-size: 20px;
+}
+
+:is(#poweredBy, #sponsors, #pastSponsors, #advertisers) .clients-inner ul {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+:is(#poweredBy, #sponsors, #pastSponsors, #advertisers) .clients-inner li {
+    flex: 0 0 240px;
+}
+
+:is(#poweredBy, #sponsors, #pastSponsors, #advertisers) .clients-logo {
+    width: 100%;
+}
+
+/* Logos made for a light background: dark letters are not readable on the dark cards */
+.clients-logo-light,
+.clients-logo-light:hover {
+    background: #fff !important;
+}
+
+#pastSponsors .past-sponsors-toggle-label {
+    color: var(--landing-text-muted);
+    font-size: 20px;
 }
 
 #tryEasier .section-inner {
@@ -5391,8 +5471,18 @@ a:focus-visible {
         max-width: 100%;
     }
 
-    .clients-inner ul {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+    .features-tiles-item-image {
+        height: 120px;
+        padding: 12px;
+    }
+
+    .features-tiles-item-image img {
+        height: 100%;
+    }
+
+    :is(#poweredBy, #sponsors, #pastSponsors, #advertisers) .clients-inner li {
+        flex-basis: calc(50% - 8px);
+        min-width: 0;
     }
 
     .clients-size-logo {

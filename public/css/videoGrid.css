@@ -117,13 +117,18 @@
     border-radius: 10px;
     overflow: hidden;
     display: inline-block;
-    background: var(--body-bg);
+    background: var(--surface-bg);
     border: var(--elem-border-color);
     box-shadow: var(--box-shadow);
     border-radius: 10px;
     container-type: inline-size;
     container-name: camera;
     animation: show 0.24s var(--ds-ease-out) backwards;
+}
+
+/* Camera off: the theme gradient behind the avatar (also when pinned, without the .Camera class) */
+[data-camera-off='true'] {
+    background: var(--body-bg);
 }
 
 /* Shared video/audio URL player tile */
@@ -178,7 +183,7 @@
     align-items: center;
     justify-content: center;
     z-index: 9;
-    background: var(--body-bg);
+    background: var(--surface-bg);
 }
 
 /*--------------------------------------------------------------
@@ -211,7 +216,7 @@
     text-decoration: none;
     border: none;
     border-radius: 10px;
-    background: var(--body-bg);
+    background: transparent;
     color: #fff;
     margin: 3px;
     flex-shrink: 0;
@@ -221,14 +226,68 @@
 }
 
 .navbar button:hover {
-    background: var(--btns-bg-color) !important;
+    background: var(--control-hover-bg) !important;
     cursor: pointer;
+}
+
+/* Camera and screen tiles: a compact bar in the corner with the main actions only, the others are in the ⋮ menu */
+:is(#myVideoWrap, #myScreenWrap, [id$='_videoWrap'], [id$='_screenWrap']) > .navbar {
+    top: 6px;
+    inset-inline-end: 6px;
+    width: max-content;
+    max-width: calc(100% - 12px);
+    padding: 2px;
+    border-radius: 12px;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
+
+:is(#myVideoWrap, #myScreenWrap, [id$='_videoWrap'], [id$='_screenWrap']) > .navbar > .navbar-secondary-action {
+    display: none !important;
+}
+
+/* Microphone and raised hand status, in the corner opposite to the navbar */
+.tile-badges {
+    z-index: 8;
+    position: absolute;
+    top: 8px;
+    inset-inline-start: 8px;
+    display: flex;
+    gap: 4px;
+}
+
+.tile-badges button {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 10px;
+    background: var(--navbar-bg);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    color: #fff;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+/* The camera inside a screen share has no controls: show only that it is muted */
+.screen-cam-overlay > .tile-badges > .fa-microphone {
+    display: none;
 }
 
 /* "Keep video buttons visible" off: header buttons appear only while hovering/focusing the tile or its ⋮ menu is open (hover devices only) */
 @media (hover: hover) and (pointer: fine) {
     body.video-buttons-on-hover :has(> .navbar):not(:hover, :focus-within) > .navbar:not(.menu-open) {
         display: none !important;
+    }
+
+    /* A microphone that is on needs no badge: it shows with the buttons, so the presenter can mute it */
+    body.video-buttons-on-hover
+        :has(> .tile-badges):not(:hover, :focus-within)
+        > .navbar:not(.menu-open)
+        ~ .tile-badges
+        > .fa-microphone {
+        display: none;
     }
 }
 
@@ -263,6 +322,7 @@
 
 #__shareVideo > .navbar button {
     pointer-events: auto;
+    background: var(--navbar-bg);
 }
 
 /* Shared media maximized without the Fullscreen API (e.g. iPhone): cover the whole viewport */
@@ -342,7 +402,7 @@
 }
 
 .navbar button.video-drawing-tool-active {
-    color: lime;
+    color: var(--state-on);
 }
 
 .video-drawing-toolbar {
@@ -360,7 +420,7 @@
     padding: 4px;
     border: var(--border);
     border-radius: 8px;
-    background: var(--body-bg);
+    background: var(--menu-bg);
     box-shadow: var(--box-shadow);
     overflow: hidden;
     transform: translateX(-50%);
@@ -458,7 +518,7 @@
 .video-drawing-toolbar button.video-drawing-close {
     z-index: 1;
     flex-shrink: 0;
-    background: var(--body-bg);
+    background: transparent;
 }
 
 .video-drawing-toolbar button.video-drawing-delete:not(:disabled):hover,
@@ -1024,7 +1084,7 @@
 
 @container camera (max-width: 500px) {
     .navbar-session-time,
-    .navbar > .navbar-secondary-action {
+    .navbar > :is(.navbar-secondary-action, .navbar-main-action) {
         display: none !important;
     }
 
@@ -1038,6 +1098,12 @@
 @container camera (max-width: 250px) {
     .navbar > .navbar-compact-action {
         display: none !important;
+    }
+
+    .tile-badges button {
+        width: 26px;
+        height: 26px;
+        font-size: 0.7rem;
     }
 }
 
@@ -1104,11 +1170,6 @@
     position: fixed;
     z-index: 9999;
     min-width: 180px;
-    background: var(--body-bg);
-    border-radius: 10px;
-    border: var(--border);
-    padding: 6px;
-    box-shadow: var(--box-shadow);
     max-height: calc(100vh - 16px);
     overflow-y: auto;
 }
@@ -1119,23 +1180,7 @@
 
 .navbar-dropdown-item {
     display: flex !important;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    color: #fff;
-    font-size: 0.85rem;
-    cursor: pointer;
     white-space: nowrap;
-    transition: background 0.15s ease;
-}
-
-.navbar-dropdown-item:hover {
-    background: rgba(255, 255, 255, 0.1);
-}
-
-.navbar-dropdown-item + .navbar-dropdown-item {
-    margin-top: 2px;
 }
 
 /* On/off toggles (pin, focus, PiP, privacy, mirror): gray highlight plus a checkmark, so "on" doesn't read as hover */
@@ -1158,11 +1203,12 @@
     pointer-events: none;
     background: none !important;
     border: none !important;
-    color: #fff !important;
-    font-size: 1rem !important;
+    color: inherit !important;
+    font-size: 0.9rem !important;
     padding: 0 !important;
     margin: 0 !important;
-    min-width: 20px !important;
+    width: 18px !important;
+    min-width: 18px !important;
     min-height: auto !important;
     flex-shrink: 0;
     border-radius: 0 !important;
@@ -1348,7 +1394,7 @@ video[id$='___screen']::-webkit-media-controls-volume-control-container {
     margin: 0 !important;
     border-radius: 10px;
     overflow: hidden;
-    background: var(--body-bg);
+    background: var(--surface-bg);
     border: var(--elem-border-color);
     box-shadow: var(--box-shadow);
     container-type: inline-size;

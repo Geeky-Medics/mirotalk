@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.4.82
+ * @version 2.5.12
  *
  */
 
@@ -284,7 +284,8 @@ const msgerClean = getId('msgerClean');
 const msgerSaveBtn = getId('msgerSaveBtn');
 const msgerRoomChatItem = getId('msgerRoomChatItem');
 const msgerConversationTitle = getId('msgerConversationTitle');
-const msgerConversationMeta = getId('msgerConversationMeta');
+const msgerBackBtn = getId('msgerBackBtn');
+const msgerPrivateIcon = getId('msgerPrivateIcon');
 const msgerChat = getId('msgerChat');
 const msgerEmptyNotice = getId('msgerEmptyNotice');
 const msgerEmptyParticipantsNotice = getId('msgerEmptyParticipantsNotice');
@@ -601,6 +602,7 @@ const editorUnlockBtn = getId('editorUnlockBtn');
 const editorCopyBtn = getId('editorCopyBtn');
 const editorSaveBtn = getId('editorSaveBtn');
 const editorClearBtn = getId('editorClearBtn');
+const editorPinBtn = getId('editorPinBtn');
 const editorCloseBtn = getId('editorCloseBtn');
 
 // Polls
@@ -608,6 +610,7 @@ const pollRoom = getId('pollRoom');
 const pollHeader = getId('pollHeader');
 const pollCount = getId('pollCount');
 const pollNewBtn = getId('pollNewBtn');
+const pollPinBtn = getId('pollPinBtn');
 const pollCloseBtn = getId('pollCloseBtn');
 const pollEmptyNewBtn = getId('pollEmptyNewBtn');
 const pollTabPolls = getId('pollTabPolls');
@@ -620,6 +623,7 @@ const quizEmptyNewBtn = getId('quizEmptyNewBtn');
 // Breakout rooms
 const breakoutRoom = getId('breakoutRoom');
 const breakoutHeader = getId('breakoutHeader');
+const breakoutPinBtn = getId('breakoutPinBtn');
 const breakoutCloseBtn = getId('breakoutCloseBtn');
 
 // Room actions buttons
@@ -767,7 +771,7 @@ const pickr = Pickr.create({
 let thisMaxRoomParticipants = 8;
 
 // misc
-let swBg = 'rgba(0, 0, 0, 0.7)'; // swAlert background color
+const swBg = 'var(--surface-bg)'; // swAlert background color, follows the theme
 let isDocumentOnFullScreen = false;
 let isToggleExtraBtnClicked = false;
 let hasTemporaryAvatar = !!(lsSettings.peer_avatar && isValidAvatarURL(lsSettings.peer_avatar));
@@ -918,6 +922,9 @@ let isChatPinned = false;
 let autoUnpinnedPanel = null; // 'chat' | 'caption': switched to full size because the window got too narrow
 let isChatAutoUnpinnedSidebarOpen = false;
 let isCaptionPinned = false;
+let dockedRoom = null; // 'poll' | 'breakout' when docked in the side panel
+let sidePanelsBehind = []; // panels replaced in the side panel, the last one comes back first
+let isSwappingSidePanel = false;
 let chatSlideOutTimer = null;
 let captionSlideOutTimer = null;
 const PANEL_SLIDE_OUT_MS = 200; // keep in sync with .panel-slide-out in client.css
@@ -958,6 +965,8 @@ let activeConversation = {
     peerName: '',
     peerId: '',
 };
+let chatDrafts = new Map(); // unsent text of the other conversations
+let chatDraftKey = 'public'; // conversation the text in the message box belongs to
 let unreadMessages = {
     public: 0,
     private: {},
@@ -1031,6 +1040,9 @@ let wbIsBgTransparent = false;
 // shared editor (synced over RTC data channels)
 let roomEditor = null;
 let editorIsOpen = false;
+// Pinned into the video layout like the whiteboard; editorHome restores the floating popup
+let editorIsPinned = false;
+let editorHome = null;
 
 // room polls (state kept by the signaling server)
 let roomPolls = null;
@@ -1157,6 +1169,7 @@ function setButtonsToolTip() {
     // Chat room buttons
     setTippy(msgerClose, 'Close', 'bottom');
     setTippy(msgerTogglePin, 'Toggle chat pin', 'bottom');
+    setTippy(msgerBackBtn, 'Back to everyone', 'bottom');
     setTippy(msgerMaxBtn, 'Maximize', 'bottom');
     setTippy(msgerMinBtn, 'Minimize', 'bottom');
     setTippy(msgerEmojiBtn, 'Emoji', 'top');
@@ -1227,6 +1240,7 @@ function setButtonsToolTip() {
     setTippy(editorCopyBtn, 'Copy text', 'bottom');
     setTippy(editorSaveBtn, 'Save as HTML', 'bottom');
     setTippy(editorClearBtn, 'Clear the editor', 'bottom');
+    setTippy(editorPinBtn, 'Toggle pin', 'bottom');
     setTippy(editorCloseBtn, 'Close', 'bottom');
     // Poll buttons
     setTippy(pollNewBtn, 'New poll', 'bottom');
@@ -5559,11 +5573,11 @@ function handleRemovePeer(config) {
 let themeMap = {
     dark: {
         '--body-bg': 'radial-gradient(#2a2a2e, #121214)',
-        '--msger-bg': 'radial-gradient(#2a2a2e, #121214)',
-        '--msger-private-bg': 'radial-gradient(#2a2a2e, #121214)',
-        '--wb-bg': 'radial-gradient(#2a2a2e, #121214)',
+        '--msger-bg': 'var(--surface-bg)',
+        '--msger-private-bg': 'var(--surface-bg)',
+        '--wb-bg': 'var(--surface-bg)',
         '--elem-border-color': '1px solid rgba(255, 255, 255, 0.08)',
-        '--navbar-bg': 'rgba(18, 18, 20, 0.85)',
+        '--navbar-bg': 'rgba(18, 18, 20, 0.65)',
         '--select-bg': '#333338',
         '--tab-btn-active': '#3d3d42',
         '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.5)',
@@ -5574,18 +5588,19 @@ let themeMap = {
         '--btn-bar-color': '#121214',
         '--btns-bg-color': 'rgba(18, 18, 20, 0.75)',
         '--dd-color': '#E8E8EC',
+        '--panel-accent': '#8aa9ff',
         '--swal-confirm-bg': '#315bd6',
         '--toggle-off-bg': '#000000',
-        '--toggle-on-bg': 'green',
+        '--toggle-on-bg': '#315bd6',
         '--toggle-on-ink': '#FFFFFF',
     },
     grey: {
         '--body-bg': 'radial-gradient(#3b3f47, #1e2028)',
-        '--msger-bg': 'radial-gradient(#3b3f47, #1e2028)',
-        '--msger-private-bg': 'radial-gradient(#3b3f47, #1e2028)',
-        '--wb-bg': 'radial-gradient(#434750, #252830)',
+        '--msger-bg': 'var(--surface-bg)',
+        '--msger-private-bg': 'var(--surface-bg)',
+        '--wb-bg': 'var(--surface-bg)',
         '--elem-border-color': '1px solid rgba(255, 255, 255, 0.08)',
-        '--navbar-bg': 'rgba(30, 32, 40, 0.85)',
+        '--navbar-bg': 'rgba(30, 32, 40, 0.65)',
         '--select-bg': '#32363e',
         '--tab-btn-active': '#484c55',
         '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.45)',
@@ -5596,14 +5611,16 @@ let themeMap = {
         '--btn-bar-color': '#1e2028',
         '--btns-bg-color': 'rgba(30, 32, 40, 0.75)',
         '--dd-color': '#E0E0E6',
+        '--panel-accent': '#8aa9ff',
+        '--panel-action-bg': '#315bd6',
     },
     green: {
         '--body-bg': 'radial-gradient(#1a3a32, #0d1f1a)',
-        '--msger-bg': 'radial-gradient(#1a3a32, #0d1f1a)',
-        '--msger-private-bg': 'radial-gradient(#1a3a32, #0d1f1a)',
-        '--wb-bg': 'radial-gradient(#1a3a32, #0d1f1a)',
+        '--msger-bg': 'var(--surface-bg)',
+        '--msger-private-bg': 'var(--surface-bg)',
+        '--wb-bg': 'var(--surface-bg)',
         '--elem-border-color': '1px solid rgba(72, 199, 154, 0.15)',
-        '--navbar-bg': 'rgba(13, 31, 26, 0.88)',
+        '--navbar-bg': 'rgba(13, 31, 26, 0.65)',
         '--select-bg': '#17332b',
         '--tab-btn-active': '#22493e',
         '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.5)',
@@ -5617,11 +5634,11 @@ let themeMap = {
     },
     blue: {
         '--body-bg': 'radial-gradient(#1b2a4a, #0f1729)',
-        '--msger-bg': 'radial-gradient(#1b2a4a, #0f1729)',
-        '--msger-private-bg': 'radial-gradient(#1b2a4a, #0f1729)',
-        '--wb-bg': 'radial-gradient(#1b2a4a, #0f1729)',
+        '--msger-bg': 'var(--surface-bg)',
+        '--msger-private-bg': 'var(--surface-bg)',
+        '--wb-bg': 'var(--surface-bg)',
         '--elem-border-color': '1px solid rgba(96, 165, 250, 0.15)',
-        '--navbar-bg': 'rgba(15, 23, 41, 0.88)',
+        '--navbar-bg': 'rgba(15, 23, 41, 0.65)',
         '--select-bg': '#182440',
         '--tab-btn-active': '#243656',
         '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.5)',
@@ -5635,11 +5652,11 @@ let themeMap = {
     },
     red: {
         '--body-bg': 'radial-gradient(#3d1520, #1c0a10)',
-        '--msger-bg': 'radial-gradient(#3d1520, #1c0a10)',
-        '--msger-private-bg': 'radial-gradient(#3d1520, #1c0a10)',
-        '--wb-bg': 'radial-gradient(#3d1520, #1c0a10)',
+        '--msger-bg': 'var(--surface-bg)',
+        '--msger-private-bg': 'var(--surface-bg)',
+        '--wb-bg': 'var(--surface-bg)',
         '--elem-border-color': '1px solid rgba(248, 113, 113, 0.15)',
-        '--navbar-bg': 'rgba(28, 10, 16, 0.88)',
+        '--navbar-bg': 'rgba(28, 10, 16, 0.65)',
         '--select-bg': '#35121c',
         '--tab-btn-active': '#4d1a28',
         '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.5)',
@@ -5653,11 +5670,11 @@ let themeMap = {
     },
     purple: {
         '--body-bg': 'radial-gradient(#2a1840, #150d24)',
-        '--msger-bg': 'radial-gradient(#2a1840, #150d24)',
-        '--msger-private-bg': 'radial-gradient(#2a1840, #150d24)',
-        '--wb-bg': 'radial-gradient(#2a1840, #150d24)',
+        '--msger-bg': 'var(--surface-bg)',
+        '--msger-private-bg': 'var(--surface-bg)',
+        '--wb-bg': 'var(--surface-bg)',
         '--elem-border-color': '1px solid rgba(192, 132, 252, 0.15)',
-        '--navbar-bg': 'rgba(21, 13, 36, 0.88)',
+        '--navbar-bg': 'rgba(21, 13, 36, 0.65)',
         '--select-bg': '#241538',
         '--tab-btn-active': '#351f4e',
         '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.5)',
@@ -5671,11 +5688,11 @@ let themeMap = {
     },
     orange: {
         '--body-bg': 'radial-gradient(#3d2410, #1e1208)',
-        '--msger-bg': 'radial-gradient(#3d2410, #1e1208)',
-        '--msger-private-bg': 'radial-gradient(#3d2410, #1e1208)',
-        '--wb-bg': 'radial-gradient(#3d2410, #1e1208)',
+        '--msger-bg': 'var(--surface-bg)',
+        '--msger-private-bg': 'var(--surface-bg)',
+        '--wb-bg': 'var(--surface-bg)',
         '--elem-border-color': '1px solid rgba(251, 191, 36, 0.15)',
-        '--navbar-bg': 'rgba(30, 18, 8, 0.88)',
+        '--navbar-bg': 'rgba(30, 18, 8, 0.65)',
         '--select-bg': '#352010',
         '--tab-btn-active': '#4d3018',
         '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.5)',
@@ -5689,11 +5706,11 @@ let themeMap = {
     },
     yellow: {
         '--body-bg': 'radial-gradient(#3a3418, #1e1c0e)',
-        '--msger-bg': 'radial-gradient(#3a3418, #1e1c0e)',
-        '--msger-private-bg': 'radial-gradient(#3a3418, #1e1c0e)',
-        '--wb-bg': 'radial-gradient(#3a3418, #1e1c0e)',
+        '--msger-bg': 'var(--surface-bg)',
+        '--msger-private-bg': 'var(--surface-bg)',
+        '--wb-bg': 'var(--surface-bg)',
         '--elem-border-color': '1px solid rgba(250, 204, 21, 0.15)',
-        '--navbar-bg': 'rgba(30, 28, 14, 0.88)',
+        '--navbar-bg': 'rgba(30, 28, 14, 0.65)',
         '--select-bg': '#322e15',
         '--tab-btn-active': '#4a441e',
         '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.5)',
@@ -5712,10 +5729,12 @@ let themeMap = {
  * @param {object} vars theme CSS properties map
  */
 function applyThemeVars(vars) {
-    swBg = vars['--body-bg'];
     for (const [prop, value] of Object.entries(vars)) {
         setSP(prop, value);
     }
+    // Empty: back to the default in client.css
+    for (const prop of ['--surface-bg', '--menu-bg', '--state-on', '--panel-accent', '--panel-action-bg'])
+        setSP(prop, vars[prop] || '');
     setSP('--room-switch-accent', vars['--room-switch-accent'] || vars['--dd-color'] || '#4678f9');
     setSP('--toggle-off-bg', vars['--toggle-off-bg'] || vars['--select-bg'] || '#000000');
     setSP('--toggle-on-bg', vars['--toggle-on-bg'] || vars['--dd-color'] || 'green');
@@ -5736,13 +5755,16 @@ function setCustomTheme() {
         '--msger-bg': bg,
         '--msger-private-bg': bg,
         '--wb-bg': bg,
+        '--surface-bg': color,
+        '--menu-bg': color,
+        '--state-on': '#ccd8ff', // lighter: the panels take the custom color as is
         '--elem-border-color': '0.5px solid rgb(255 255 255 / 32%)',
-        '--navbar-bg': 'rgba(0, 0, 0, 0.2)',
+        '--navbar-bg': 'rgba(0, 0, 0, 0.6)', // also behind the tile badges: readable on a bright video
         '--select-bg': color,
         '--tab-btn-active': color,
         '--box-shadow': '0px 8px 16px 0px rgba(0, 0, 0, 0.2)',
         '--left-msg-bg': '#252d31',
-        '--right-msg-bg': color,
+        '--right-msg-bg': `color-mix(in srgb, ${color} 70%, black)`,
         '--private-msg-bg': '#6b1226',
         '--btn-bar-bg-color': '#FFFFFF',
         '--btn-bar-color': '#000000',
@@ -5890,8 +5912,7 @@ function syncButtonsBarReserve() {
  */
 function updateButtonsBarPinnedOffset() {
     if (isMobileDevice || mainButtonsBarPosition !== 'horizontal') return;
-    const isPanelPinned = isChatPinned || isCaptionPinned;
-    setSP('--bottom-btns-left', isPanelPinned ? '37.5%' : buttonsBarPositionMap.horizontal['--bottom-btns-left']);
+    setSP('--bottom-btns-left', isSidePanelPinned() ? '37.5%' : buttonsBarPositionMap.horizontal['--bottom-btns-left']);
 }
 
 /**
@@ -6898,9 +6919,6 @@ async function loadLocalMedia(stream, kind) {
             handleDropdownEvents(myDropdownDiv, myDropdownBtn, myDropdownContent);
 
             myVideoNavBar.appendChild(myVideoStatusIcon);
-            myVideoNavBar.appendChild(myAudioStatusIcon);
-            myVideoNavBar.appendChild(myHandStatusIcon);
-
             myVideoNavBar.appendChild(myDropdownDiv);
 
             // add my pitchBar
@@ -6922,6 +6940,7 @@ async function loadLocalMedia(stream, kind) {
 
             // add elements to video wrap div
             myVideoWrap.appendChild(myVideoNavBar);
+            myVideoWrap.appendChild(createTileBadges(myAudioStatusIcon, myHandStatusIcon));
             myVideoWrap.appendChild(myVideoAvatarImage);
             myVideoWrap.appendChild(myLocalMedia);
             myVideoWrap.appendChild(myPitchMeter);
@@ -7091,7 +7110,9 @@ async function loadLocalMedia(stream, kind) {
                 myScreenDropdownContent.appendChild(createResponsiveDropdownItem(myScreenFocusBtn, 'Focus Mode'));
             buttons.local.showSnapShotBtn &&
                 myScreenDropdownContent.appendChild(createResponsiveDropdownItem(myScreenToImgBtn, 'Take Snapshot'));
-            myScreenDropdownContent.appendChild(createResponsiveDropdownItem(myScreenDrawingBtn, 'Draw on Screen'));
+            myScreenDropdownContent.appendChild(
+                createResponsiveDropdownItem(myScreenDrawingBtn, 'Draw on Screen', 'main')
+            );
             myScreenDropdownContent.appendChild(createResponsiveDropdownItem(myScreenCamLayoutBtn, 'Camera Layout'));
             myScreenDropdownContent.appendChild(createResponsiveDropdownItem(myScreenPiPBtn, 'Picture in Picture'));
             if (buttons.local.showZoomInOutBtn) {
@@ -7099,7 +7120,9 @@ async function loadLocalMedia(stream, kind) {
                 myScreenDropdownContent.appendChild(createResponsiveDropdownItem(myScreenZoomOutBtn, 'Zoom Out'));
             }
             isVideoFullScreenSupported &&
-                myScreenDropdownContent.appendChild(createResponsiveDropdownItem(myScreenFullScreenBtn, 'Full Screen'));
+                myScreenDropdownContent.appendChild(
+                    createResponsiveDropdownItem(myScreenFullScreenBtn, 'Full Screen', 'main')
+                );
 
             myScreenDropdownDiv.appendChild(myScreenDropdownBtn);
             document.body.appendChild(myScreenDropdownContent);
@@ -7485,12 +7508,12 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
                 );
             buttons.remote.showKickOutBtn &&
                 remoteDropdownContent.appendChild(
-                    createDropdownItem(remotePeerKickOut, 'Eject participant', remoteDropdownContent, 'red')
+                    createDropdownItem(remotePeerKickOut, 'Eject participant', remoteDropdownContent, true)
                 );
             buttons.remote.showKickOutBtn &&
                 isBanEnabled &&
                 remoteDropdownContent.appendChild(
-                    createDropdownItem(remotePeerBan, 'Ban participant', remoteDropdownContent, 'red')
+                    createDropdownItem(remotePeerBan, 'Ban participant', remoteDropdownContent, true)
                 );
 
             remoteDropdownDiv.appendChild(remoteDropdownBtn);
@@ -7511,15 +7534,12 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
             buttons.remote.showSnapShotBtn && remoteVideoNavBar.appendChild(remoteVideoToImgBtn);
 
             remoteVideoNavBar.appendChild(remoteVideoStatusIcon);
-            remoteVideoNavBar.appendChild(remoteAudioStatusIcon);
 
             // Disabled audio volume control on Mobile devices
             if (!isMobileDevice && buttons.remote.showAudioVolume) {
                 if (!peer_audio) remoteAudioVolume.style.display = 'none';
                 remoteVideoNavBar.appendChild(remoteAudioVolume);
             }
-            remoteVideoNavBar.appendChild(remoteHandStatusIcon);
-
             remoteVideoNavBar.appendChild(remoteDropdownDiv);
 
             remoteMedia.setAttribute('id', peer_id + '___video');
@@ -7537,6 +7557,7 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
 
             // add elements to videoWrap div
             remoteVideoWrap.appendChild(remoteVideoNavBar);
+            remoteVideoWrap.appendChild(createTileBadges(remoteAudioStatusIcon, remoteHandStatusIcon));
             remoteVideoWrap.appendChild(remoteVideoAvatarImage);
             remoteVideoWrap.appendChild(remotePitchMeter);
             remoteVideoWrap.appendChild(remoteMedia);
@@ -7780,7 +7801,7 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
                     createResponsiveDropdownItem(remoteScreenToImgBtn, 'Take Snapshot')
                 );
             remoteScreenDropdownContent.appendChild(
-                createResponsiveDropdownItem(remoteScreenDrawingBtn, 'Draw on Screen')
+                createResponsiveDropdownItem(remoteScreenDrawingBtn, 'Draw on Screen', 'main')
             );
             remoteScreenDropdownContent.appendChild(
                 createResponsiveDropdownItem(remoteScreenCamLayoutBtn, 'Camera Layout')
@@ -7796,7 +7817,7 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
             }
             isVideoFullScreenSupported &&
                 remoteScreenDropdownContent.appendChild(
-                    createResponsiveDropdownItem(remoteScreenFullScreenBtn, 'Full Screen')
+                    createResponsiveDropdownItem(remoteScreenFullScreenBtn, 'Full Screen', 'main')
                 );
             buttons.remote.showPrivateMessageBtn &&
                 remoteScreenDropdownContent.appendChild(
@@ -8085,14 +8106,26 @@ function syncRemoteScreenAudioVolume(peer_id) {
 }
 
 /**
+ * Status badges in the tile corner: unlike the navbar, they stay visible when the tile is not hovered
+ * @param {...HTMLElement} icons microphone and raised hand status
+ * @returns {HTMLElement}
+ */
+function createTileBadges(...icons) {
+    const badges = document.createElement('div');
+    badges.className = 'tile-badges';
+    badges.append(...icons);
+    return badges;
+}
+
+/**
  * Create a dropdown item for the navbar dropdown menu
  * @param {HTMLElement} btnEl the button element to trigger the action
  * @param {string} label the text label for the dropdown item
  * @param {HTMLElement} dropdownContent the dropdown content panel (appended to body)
- * @param {string} [color] optional color for the button and label
+ * @param {boolean} [isDanger] cannot be undone (eject, ban)
  * @param {Function} [isActive] returns true when the item's toggle is on, refreshed on menu open
  */
-function createDropdownItem(btnEl, label, dropdownContent, color, isActive) {
+function createDropdownItem(btnEl, label, dropdownContent, isDanger, isActive) {
     const item = document.createElement('div');
     item.className = 'navbar-dropdown-item';
     if (typeof isActive === 'function') item._isActive = isActive;
@@ -8100,10 +8133,7 @@ function createDropdownItem(btnEl, label, dropdownContent, color, isActive) {
     const span = document.createElement('span');
     span.textContent = label;
     item.appendChild(span);
-    if (color) {
-        btnEl.style.setProperty('color', color, 'important');
-        span.style.setProperty('color', color, 'important');
-    }
+    item.classList.toggle('app-dropdown-danger', !!isDanger);
     let dispatching = false;
     item.addEventListener('click', (e) => {
         if (dispatching) return;
@@ -8117,10 +8147,11 @@ function createDropdownItem(btnEl, label, dropdownContent, color, isActive) {
 }
 
 /**
- * Create a compact-menu proxy for an action that remains visible on larger tiles.
+ * Create a menu proxy for a navbar action, which may also stay visible in the navbar (see tier).
  * @param {HTMLButtonElement} sourceButton the original navbar action
  * @param {string} label the dropdown label
- * @param {string} [tier] responsive tier at which the navbar action is hidden
+ * @param {string} [tier] when the navbar action is hidden: 'secondary' always, 'main' on small tiles,
+ * 'compact' on extra small tiles
  */
 function createResponsiveDropdownItem(sourceButton, label, tier = 'secondary') {
     sourceButton.classList.add(`navbar-${tier}-action`);
@@ -8128,8 +8159,8 @@ function createResponsiveDropdownItem(sourceButton, label, tier = 'secondary') {
     proxyButton.removeAttribute('id');
     proxyButton.removeAttribute('style');
     proxyButton.addEventListener('click', () => sourceButton.click());
-    // Toggle buttons (pin, focus, PiP, privacy) mark their on state by coloring the source button lime
-    return createDropdownItem(proxyButton, label, null, null, () => sourceButton.style.color === 'lime');
+    // Toggle buttons (pin, focus, PiP, privacy) mark their on state by coloring the source button
+    return createDropdownItem(proxyButton, label, null, null, () => sourceButton.style.color === 'var(--state-on)');
 }
 
 /**
@@ -8981,7 +9012,7 @@ function handleVideoPrivacyBtn(videoId, privacyBtnId) {
 function setVideoPrivacyStatus(peerVideoId, peerPrivacyActive) {
     if (peerVideoId === 'myVideo') {
         const privacyBtn = getId('myPrivacyBtn');
-        if (privacyBtn) setColor(privacyBtn, peerPrivacyActive ? 'lime' : 'white');
+        if (privacyBtn) setColor(privacyBtn, peerPrivacyActive ? 'var(--state-on)' : 'white');
     }
     const video = getId(peerVideoId);
     if (!video) return;
@@ -9051,7 +9082,7 @@ function handleVideoPinUnpin(elemId, pnId, camId, peerId, isScreen = false) {
                 pinnedVideoPlayerId = elemId;
                 pinnedVideoPinButtonId = pnId;
                 restorePinnedVideoToGrid = restoreToGrid;
-                setColor(btnPn, 'lime');
+                setColor(btnPn, 'var(--state-on)');
             } else {
                 restoreToGrid();
                 removeVideoPinMediaContainer(peerId, true);
@@ -9061,6 +9092,42 @@ function handleVideoPinUnpin(elemId, pnId, camId, peerId, isScreen = false) {
         });
         scheduleParticipantViewRestore();
     }
+}
+
+/**
+ * Pin a panel (whiteboard, editor) like a video tile, so the room's pin logic (switching pins, view modes)
+ * moves it in and out of the layout
+ * @param {HTMLElement} panel its id becomes the pinned player id
+ * @param {string} pinButtonId
+ * @param {Function} restore called when something else gets pinned
+ * @returns {{parent: Node, next: Node|null}} where to put the panel back
+ */
+function pinPanelInVideoLayout(panel, pinButtonId, restore) {
+    // Pinning ends focus mode: the pinned panel and the strip must be visible
+    if (!isApplyingFocusMode) clearVideoFocusMode(false);
+    // Switch pin: the currently pinned tile goes back to the grid
+    if (isVideoPinned && pinnedVideoPlayerId) {
+        if (typeof restorePinnedVideoToGrid === 'function') restorePinnedVideoToGrid();
+        isVideoPinned = false;
+    }
+    const home = { parent: panel.parentNode, next: panel.nextSibling };
+    isVideoPinned = true;
+    toggleVideoPin(participantViewMode.value?.startsWith('speaker-') ? participantViewMode.value : 'speaker-left');
+    videoPinMediaContainer.appendChild(panel);
+    elemDisplay(videoPinMediaContainer, true, 'block');
+    pinnedVideoPlayerId = panel.id;
+    pinnedVideoPinButtonId = pinButtonId;
+    restorePinnedVideoToGrid = restore;
+    return home;
+}
+
+/**
+ * Release the pinned area once the panel is back to its place
+ */
+function unpinPanelFromVideoLayout() {
+    removeVideoPinMediaContainer(null, true);
+    if (!isApplyingParticipantViewMode) setParticipantViewMode('grid', true, false);
+    adaptAspectRatio();
 }
 
 function scheduleParticipantViewRestore() {
@@ -9074,7 +9141,7 @@ function scheduleParticipantViewRestore() {
     }, 250);
 }
 
-// Pinned content closing (whiteboard, shared media, screen share) is not a layout choice:
+// Pinned content closing (whiteboard, editor, shared media, screen share) is not a layout choice:
 // unpin without saving 'grid', then bring the selected participant view back
 function unpinClosedContent(unpin) {
     const wasApplyingView = isApplyingParticipantViewMode;
@@ -9109,7 +9176,7 @@ function toggleVideoPin(position) {
     if (isMobileDevice && ['speaker-left', 'speaker-right', 'vertical'].includes(position)) {
         position = 'speaker-top';
     }
-    const participantAreaWidth = isChatPinned || isCaptionPinned ? 75 : 100;
+    const participantAreaWidth = isSidePanelPinned() ? 75 : 100;
     // Speaker left/right: bounded column, so wide screens give the extra width to the pinned video
     const thumbnailWidth = `clamp(var(--pinned-column-min, 200px), ${participantAreaWidth * 0.2}%, var(--pinned-column-max, 320px))`;
     const speakerWidth = `calc(${participantAreaWidth}% - ${thumbnailWidth})`;
@@ -9479,8 +9546,9 @@ function handleSpeakerFocus(peerId) {
     // Talking for a second and no switch in the last seconds: short sounds don't flip the speaker
     if (now - speakerFocus.since < 1000 || now - speakerFocus.lastSwitch < 3000) return;
     if (pinnedVideoPlayerId === peerId + '___video') return;
-    // A pinned screen share or whiteboard stays the shared focus
-    if (pinnedVideoPlayerId === 'whiteboard' || String(pinnedVideoPlayerId).endsWith('___screen')) return;
+    // A pinned screen share, whiteboard or editor stays the shared focus
+    if (['whiteboard', 'editorRoom'].includes(pinnedVideoPlayerId) || String(pinnedVideoPlayerId).endsWith('___screen'))
+        return;
     const pinButton = getId(peerId + '_pinUnpin');
     if (!pinButton) return;
     speakerFocus.lastSwitch = now;
@@ -9553,7 +9621,7 @@ function toggleVideoFocusMode(videoWrap, videoMedia, focusBtn) {
     document.querySelectorAll('[focus-mode]').forEach((el) => el.removeAttribute('focus-mode'));
     focusedVideo = focus ? { wrap: videoWrap, media: videoMedia, btn: focusBtn } : null;
     if (focus) {
-        focusBtn.style.color = 'lime';
+        focusBtn.style.color = 'var(--state-on)';
         videoWrap.style.width = '100%';
         videoWrap.style.height = '100%';
         videoWrap.style.display = 'block';
@@ -9787,7 +9855,7 @@ function handlePictureInPicture(btnId, videoId, peerId) {
     });
     if (video) {
         video.addEventListener('enterpictureinpicture', () => {
-            if (btnPiP) setColor(btnPiP, 'lime');
+            if (btnPiP) setColor(btnPiP, 'var(--state-on)');
         });
         video.addEventListener('leavepictureinpicture', (event) => {
             console.log('Exited PiP mode');
@@ -9829,6 +9897,9 @@ function removeVideoPinMediaContainer(peer_id, force_remove = false) {
         if (isCaptionPinned) {
             captionPin();
         }
+        if (dockedRoom) {
+            videoMediaContainerPin();
+        }
         resizeVideoMedia();
     }
 }
@@ -9839,6 +9910,7 @@ function removeVideoPinMediaContainer(peer_id, force_remove = false) {
 function videoMediaContainerPin() {
     if (!isVideoPinned) {
         videoMediaContainer.style.top = 0;
+        videoMediaContainer.style.left = 0; // the side panel is on the right in every language
         videoMediaContainer.style.width = '75%';
         videoMediaContainer.style.height = '100%';
     }
@@ -10332,6 +10404,8 @@ function setChatRoomBtn() {
 
     // hide msger participants section
     msgerCPCloseBtn.addEventListener('click', () => {
+        // Chat was opened only to show participants: back to the meeting, not to the chat
+        if (isChatOpenedByParticipantsBtn) hideChatRoomAndEmojiPicker();
         syncParticipantsPanelVisibility(false);
     });
 
@@ -10351,11 +10425,16 @@ function setChatRoomBtn() {
         userLog('info', 'No chat messages to save');
     });
 
-    // close chat room - show left button and status menu if hide
+    // leave the private conversation
+    msgerBackBtn.addEventListener('click', () => {
+        setActiveConversation('public');
+        if (!isMobileDevice) msgerInput.focus();
+    });
+
+    // close chat room
     msgerClose.addEventListener('click', (e) => {
         chatMinimize();
         hideChatRoomAndEmojiPicker();
-        showButtonsBarAndMenu();
     });
 
     // Maximize chat
@@ -10370,7 +10449,7 @@ function setChatRoomBtn() {
     // Markdown on-off
     msgerMarkdownBtn.addEventListener('click', (e) => {
         isChatMarkdownOn = !isChatMarkdownOn;
-        setColor(msgerMarkdownBtn, isChatMarkdownOn ? 'lime' : 'white');
+        setColor(msgerMarkdownBtn, isChatMarkdownOn ? 'var(--state-on)' : 'white');
     });
 
     // share file from chat
@@ -10529,11 +10608,6 @@ function setParticipantsBtn() {
         const openedChatForParticipants = !isChatRoomVisible;
 
         if (!isMobileDevice && canChatBePinned()) {
-            if (isCaptionPinned) {
-                userLog('toast', 'Please unpin the Caption that appears to be currently pinned');
-                return;
-            }
-
             if (isChatRoomVisible && isChatPinned && msgerDraggable.classList.contains('msger-pinned-sidebar-open')) {
                 if (isChatOpenedByParticipantsBtn) {
                     hideChatRoomAndEmojiPicker();
@@ -10728,7 +10802,6 @@ function setCaptionRoomBtn() {
         captionClose.addEventListener('click', (e) => {
             captionMinimize();
             hideCaptionBox();
-            showButtonsBarAndMenu();
         });
 
         // hide it
@@ -11319,12 +11392,12 @@ function setChatTranslateOpen(isOpen) {
 
 /**
  * Color the translate button like the other chat buttons: yellow while the picker is open (Emoji/GIF),
- * lime while a language is set (Markdown on)
+ * highlighted while a language is set (Markdown on)
  */
 function syncChatTranslateBtn() {
     if (!msgerTranslateBtn) return;
     msgerTranslateBtn.classList.toggle('active', !!chatTranslateLang);
-    setColor(msgerTranslateBtn, isChatTranslateVisible ? '#FFFF00' : chatTranslateLang ? 'lime' : '#FFFFFF');
+    setColor(msgerTranslateBtn, isChatTranslateVisible ? '#FFFF00' : chatTranslateLang ? 'var(--state-on)' : '#FFFFFF');
 }
 
 /**
@@ -11349,6 +11422,7 @@ async function translateChatInput() {
     const text = msgerInput.value.trim();
     if (!chatTranslateLang || !chatTranslationConfig || !text || isValidHttpURL(text)) return true;
 
+    const draftKey = chatDraftKey;
     isChatTranslating = true;
     msgerInput.readOnly = true;
     msgerSendBtn.disabled = true;
@@ -11362,6 +11436,11 @@ async function translateChatInput() {
             userLog('warning', res?.error || 'Translation failed, message not sent');
             return false;
         }
+        // Another conversation was opened meanwhile: the message stays in its own one, not sent
+        if (chatDraftKey !== draftKey) {
+            userLog('warning', 'Translation failed, message not sent');
+            return false;
+        }
         msgerInput.value = res.text;
         return true;
     } catch (err) {
@@ -11372,7 +11451,7 @@ async function translateChatInput() {
         isChatTranslating = false;
         msgerInput.readOnly = false;
         msgerSendBtn.disabled = false;
-        msgerInput.focus();
+        if (chatDraftKey === draftKey) msgerInput.focus();
     }
 }
 
@@ -11594,6 +11673,9 @@ function setEditorBtn() {
 
     editorBtn.addEventListener('click', toggleEditor);
     editorCloseBtn.addEventListener('click', toggleEditor);
+    isMobileDevice
+        ? elemDisplay(editorPinBtn, false)
+        : editorPinBtn.addEventListener('click', () => (editorIsPinned ? unpinEditor() : pinEditor()));
     editorShareBtn.addEventListener('click', () => {
         if (!thereArePeerConnections()) {
             return userLog('info', 'No participants detected');
@@ -11633,6 +11715,9 @@ function sendEditorData(data, peerId) {
  * Show - Hide shared editor
  */
 function toggleEditor() {
+    // A pinned editor leaves the video layout before closing
+    if (editorIsOpen && editorIsPinned) unpinClosedContent(() => unpinEditor(true));
+
     editorIsOpen = !editorIsOpen;
     if (editorIsOpen) {
         playSound('newMessage');
@@ -11644,8 +11729,76 @@ function toggleEditor() {
         editorRoom.style.left = '50%';
     }
     editorRoom.classList.toggle('hidden', !editorIsOpen);
+    // Desktop opens the editor pinned, unless that would push away what is being presented
+    if (editorIsOpen && !isMobileDevice && canBePinned() && !isPresentationPinned()) pinEditor(true);
     if (editorIsOpen && !isMobileDevice && !roomEditor.isReadOnly()) roomEditor.quill.focus();
     screenReaderAccessibility.announceMessage(editorIsOpen ? 'Editor opened' : 'Editor closed');
+}
+
+/**
+ * Check if a screen share or a shared video is in the pinned area
+ * @returns {boolean}
+ */
+function isPresentationPinned() {
+    const pinnedId = String(pinnedVideoPlayerId);
+    return isVideoPinned && (['myScreen', '__videoShare'].includes(pinnedId) || pinnedId.endsWith('___screen'));
+}
+
+/**
+ * Editor pin: move the editor into the pinned area of the video layout
+ * @param {boolean} silent no click sound
+ */
+function pinEditor(silent = false) {
+    if (!editorIsOpen || editorIsPinned) return;
+    if (!silent && !isPinSoundMuted) playSound('click');
+    // They share the pinned area: unpinned, the board would float over the editor
+    if (wbIsPinned) toggleWhiteboard();
+    moveEditor(() => {
+        editorHome = pinPanelInVideoLayout(editorRoom, editorPinBtn.id, restoreEditorHome);
+        editorIsPinned = true;
+        editorRoom.classList.add('editor-pinned');
+    });
+    setWhiteboardControlState(editorPinBtn, true);
+    adaptAspectRatio();
+}
+
+/**
+ * Editor pin: back to a floating popup, leaving the video layout
+ * @param {boolean} silent no click sound
+ */
+function unpinEditor(silent = false) {
+    if (!silent && !isPinSoundMuted) playSound('click');
+    restoreEditorHome();
+    unpinPanelFromVideoLayout();
+}
+
+/**
+ * Editor pin: restore the floating popup (still open)
+ */
+function restoreEditorHome() {
+    if (!editorIsPinned) return;
+    editorIsPinned = false;
+    moveEditor(() => {
+        editorRoom.classList.remove('editor-pinned');
+        editorHome.parent.insertBefore(editorRoom, editorHome.next);
+    });
+    editorHome = null;
+    editorRoom.style.top = '50%';
+    editorRoom.style.left = '50%';
+    setWhiteboardControlState(editorPinBtn, false);
+}
+
+/**
+ * Move the editor in the page: the browser would drop its scroll position and the caret of who is typing
+ * @param {Function} move
+ */
+function moveEditor(move) {
+    const { root } = roomEditor.quill;
+    const { scrollTop } = root;
+    const isTyping = root.contains(document.activeElement);
+    move();
+    if (isTyping) roomEditor.quill.focus();
+    root.scrollTop = scrollTop;
 }
 
 /**
@@ -11769,8 +11922,10 @@ function setPollBtn() {
 
     dragElement(pollRoom, pollHeader);
 
-    pollBtn.addEventListener('click', togglePoll);
-    pollCloseBtn.addEventListener('click', togglePoll);
+    setupRoomPin('poll');
+
+    pollBtn.addEventListener('click', () => togglePoll());
+    pollCloseBtn.addEventListener('click', () => togglePoll());
     pollNewBtn.addEventListener('click', () =>
         pollActiveTab === 'quiz' ? roomQuizzes.showForm() : roomPolls.showForm()
     );
@@ -11862,7 +12017,7 @@ function setPollTab(tab) {
  */
 function showPollPanel(tab) {
     // togglePoll plays the open sound
-    pollIsOpen ? playSound('newMessage') : togglePoll();
+    pollIsOpen ? playSound('newMessage') : togglePoll({ isAutomatic: true });
     setPollTab(tab);
 }
 
@@ -11951,7 +12106,7 @@ function handlePollCreated(poll, isMine) {
     if (pollIsOpen) {
         playSound('newMessage');
     } else {
-        togglePoll();
+        togglePoll({ isAutomatic: true });
         setPollTab('polls');
     }
     userLog(
@@ -11967,19 +12122,21 @@ function handlePollCreated(poll, isMine) {
 
 /**
  * Show - Hide polls
+ * @param {object} options
+ * @param {boolean} options.isAutomatic opened by a new poll or quiz, not by the user
+ * @param {boolean} options.silent no open sound
  */
-function togglePoll() {
+function togglePoll({ isAutomatic = false, silent = false } = {}) {
     pollIsOpen = !pollIsOpen;
     if (pollIsOpen) {
-        playSound('newMessage');
+        if (!silent) playSound('newMessage');
         if (isMobileDevice && settingsExtraMenu) {
             settingsExtraMenu.classList.remove('show');
             settingsExtraMenu.classList.add('hidden');
         }
-        pollRoom.style.top = '50%';
-        pollRoom.style.left = '50%';
     }
     pollRoom.classList.toggle('hidden', !pollIsOpen);
+    pollIsOpen ? openRoomPanel('poll', isAutomatic) : closeRoomPanel('poll');
     screenReaderAccessibility.announceMessage(pollIsOpen ? 'Polls opened' : 'Polls closed');
 }
 
@@ -12055,8 +12212,10 @@ function setBreakoutBtn() {
 
     dragElement(breakoutRoom, breakoutHeader);
 
-    breakoutBtn.addEventListener('click', toggleBreakout);
-    breakoutCloseBtn.addEventListener('click', toggleBreakout);
+    setupRoomPin('breakout');
+
+    breakoutBtn.addEventListener('click', () => toggleBreakout());
+    breakoutCloseBtn.addEventListener('click', () => toggleBreakout());
 }
 
 /**
@@ -12084,20 +12243,21 @@ function handleBreakout(data) {
 
 /**
  * Show - Hide breakout rooms
+ * @param {object} options
+ * @param {boolean} options.silent no open sound
  */
-function toggleBreakout() {
+function toggleBreakout({ silent = false } = {}) {
     breakoutIsOpen = !breakoutIsOpen;
     if (breakoutIsOpen) {
-        playSound('newMessage');
+        if (!silent) playSound('newMessage');
         if (isMobileDevice && settingsExtraMenu) {
             settingsExtraMenu.classList.remove('show');
             settingsExtraMenu.classList.add('hidden');
         }
-        breakoutRoom.style.top = '50%';
-        breakoutRoom.style.left = '50%';
         roomBreakouts.send('state');
     }
     breakoutRoom.classList.toggle('hidden', !breakoutIsOpen);
+    breakoutIsOpen ? openRoomPanel('breakout') : closeRoomPanel('breakout');
     screenReaderAccessibility.announceMessage(breakoutIsOpen ? 'Breakout rooms opened' : 'Breakout rooms closed');
 }
 
@@ -13109,7 +13269,24 @@ function handleExitLeave() {
 
 function handleExitLeaveForAll() {
     if (exitMenu) exitMenu.classList.add('hidden');
-    leaveRoomForAll();
+    if (!isPresenter) return leaveRoom();
+    playSound('newMessage');
+    Swal.fire({
+        background: swBg,
+        imageUrl: images.leave,
+        position: 'center',
+        title: 'End the room for everyone?',
+        text: 'All participants will be removed from the room, and you will leave it too.',
+        showCancelButton: true,
+        focusCancel: true,
+        customClass: { confirmButton: 'mirotalk-swal-destructive' },
+        confirmButtonText: 'End room for all',
+        cancelButtonText: 'Cancel',
+        showClass: { popup: 'animate__animated animate__fadeInDown' },
+        hideClass: { popup: 'animate__animated animate__fadeOutUp' },
+    }).then((result) => {
+        if (result.isConfirmed) leaveRoomForAll();
+    });
 }
 
 function handleExitMenuOutsideClick(e) {
@@ -13139,7 +13316,8 @@ function leaveRoomForAll() {
     } catch (err) {
         console.warn('[leaveRoomForAll] failed to kick all peers', err);
     }
-    leaveRoom();
+    // Already confirmed and the room is empty: do not ask again
+    exitRoom();
 }
 
 /**
@@ -14170,7 +14348,6 @@ function createVideoLoadingSpinner(wrap, videoEl) {
 function showButtonsBarAndMenu() {
     if (
         wbIsBgTransparent ||
-        isButtonsBarOver ||
         isButtonsVisible ||
         (isMobileDevice && isChatRoomVisible) ||
         (isMobileDevice && isCaptionBoxVisible) ||
@@ -16121,7 +16298,7 @@ function notifyRecording(fromId, from, fromAvatar, action) {
         privateMsg: false,
     };
     handleDataChannelChat(chatMessage);
-    if (!showChatOnMessage) {
+    if (isChatKeptClosed()) {
         const recAgree = action != 'Stop' ? 'Your presence implies you agree to being recorded' : '';
         toastMessage(
             null,
@@ -16454,9 +16631,9 @@ function setChatRoomAndCaptionForMobile() {
 /**
  * Show msger draggable on center screen position
  */
-function showChatRoomDraggable() {
+function showChatRoomDraggable(silent = false) {
     cancelChatSlideOut();
-    playSound('newMessage');
+    if (!silent) playSound('newMessage');
 
     if (isMobileDevice) {
         elemDisplay(bottomButtons, false);
@@ -16472,7 +16649,7 @@ function showChatRoomDraggable() {
 
     isChatRoomVisible = true;
 
-    if (!isMobileDevice && canChatBePinned() && pinChatByDefault && !isChatPinned && !isCaptionPinned) {
+    if (isDesktopDevice && canChatBePinned() && pinChatByDefault && !isChatPinned && !isCaptionPinned) {
         chatPin();
     }
 
@@ -16575,9 +16752,9 @@ function syncParticipantsPanelVisibility(forceVisible = null) {
 /**
  * Show caption box draggable on center screen position
  */
-function showCaptionDraggable() {
+function showCaptionDraggable(silent = false) {
     cancelCaptionSlideOut();
-    playSound('newMessage');
+    if (!silent) playSound('newMessage');
     if (isMobileDevice) {
         elemDisplay(bottomButtons, false);
         isButtonsVisible = false;
@@ -16590,7 +16767,7 @@ function showCaptionDraggable() {
 
     isCaptionBoxVisible = true;
 
-    if (isDesktopDevice && canBePinned() && !isChatPinned && !isCaptionPinned) {
+    if (isDesktopDevice && canBePinned() && !isSidePanelPinned()) {
         captionPin();
     }
 
@@ -16708,7 +16885,7 @@ function setChatPinnedLayout(isPinned) {
         msgerDraggable.classList.remove('msger-pinned-sidebar-open');
     }
     msgerCPBtn.classList.toggle('active', false);
-    msgerTogglePin.classList.toggle('active', isPinned);
+    setWhiteboardControlState(msgerTogglePin, isPinned);
     syncChatToolbarButtons();
 }
 
@@ -16782,7 +16959,181 @@ const pinnablePanels = {
             captionPin();
         },
     },
+    poll: getRoomPinnablePanel('poll'),
+    breakout: getRoomPinnablePanel('breakout'),
 };
+
+function getRoomPinnablePanel(name) {
+    return {
+        isOpen: () => dockableRooms[name].isOpen(),
+        isPinned: () => dockedRoom === name,
+        canPin: () => canChatBePinned(),
+        unpin: () => undockRoom(name),
+        pin: () => dockRoom(name),
+    };
+}
+
+/**
+ * Side panel (right): chat, captions, polls and breakout rooms dock there one at a time.
+ * Docking one replaces the other, which comes back when the side panel is free again.
+ */
+const sidePanels = {
+    chat: {
+        isDocked: () => isChatPinned,
+        getState: () => ({
+            isSidebarOpen: msgerDraggable.classList.contains('msger-pinned-sidebar-open'),
+            isOpenedByParticipantsBtn: isChatOpenedByParticipantsBtn,
+        }),
+        hide: () => hideChatRoomAndEmojiPicker(),
+        show: ({ isSidebarOpen, isOpenedByParticipantsBtn }) => {
+            showChatRoomDraggable(true);
+            if (!isChatPinned) chatPin();
+            if (!isSidebarOpen) return;
+            msgerDraggable.classList.add('msger-pinned-sidebar-open');
+            msgerCPBtn.classList.add('active');
+            isChatOpenedByParticipantsBtn = isOpenedByParticipantsBtn;
+            syncChatToolbarButtons();
+        },
+    },
+    caption: {
+        isDocked: () => isCaptionPinned,
+        hide: () => hideCaptionBox(),
+        show: () => {
+            showCaptionDraggable(true);
+            if (!isCaptionPinned) captionPin();
+        },
+    },
+    poll: {
+        isDocked: () => dockedRoom === 'poll',
+        hide: () => togglePoll(),
+        show: () => togglePoll({ silent: true }),
+    },
+    breakout: {
+        isDocked: () => dockedRoom === 'breakout',
+        hide: () => toggleBreakout(),
+        show: () => toggleBreakout({ silent: true }),
+    },
+};
+
+const dockableRooms = {
+    poll: { room: pollRoom, header: pollHeader, pinBtn: pollPinBtn, isOpen: () => pollIsOpen },
+    breakout: { room: breakoutRoom, header: breakoutHeader, pinBtn: breakoutPinBtn, isOpen: () => breakoutIsOpen },
+};
+
+function isSidePanelPinned() {
+    return isChatPinned || isCaptionPinned || !!dockedRoom;
+}
+
+/**
+ * Free the side panel for a panel about to dock
+ * @param {string} name
+ */
+function takeSidePanel(name) {
+    sidePanelsBehind = sidePanelsBehind.filter((panel) => panel.name !== name);
+    const current = Object.keys(sidePanels).find((key) => sidePanels[key].isDocked());
+    if (!current || current === name) return;
+    const state = sidePanels[current].getState?.();
+    isSwappingSidePanel = true;
+    try {
+        sidePanels[current].hide();
+    } finally {
+        isSwappingSidePanel = false;
+    }
+    queueSidePanel(current, state, true);
+}
+
+/**
+ * Bring a panel in the side panel once it is free
+ * @param {string} name
+ * @param {object} state
+ * @param {boolean} isNext before the panels already waiting
+ */
+function queueSidePanel(name, state = {}, isNext = false) {
+    if (!isNext && sidePanelsBehind.some((panel) => panel.name === name)) return;
+    const others = sidePanelsBehind.filter((panel) => panel.name !== name);
+    sidePanelsBehind = isNext ? [...others, { name, state }] : [{ name, state }, ...others];
+}
+
+/**
+ * A panel was closed or unpinned by the user: bring back the one it replaced
+ * @param {string} name
+ */
+function releaseSidePanel(name) {
+    if (isSwappingSidePanel) return;
+    sidePanelsBehind = sidePanelsBehind.filter((panel) => panel.name !== name);
+    if (isSidePanelPinned()) return;
+    const previous = sidePanelsBehind.pop();
+    if (previous && !isMobileDevice && canChatBePinned()) sidePanels[previous.name].show(previous.state);
+}
+
+/**
+ * New messages do not open the chat: switched off, or another panel is docked in its place
+ * @returns {boolean}
+ */
+function isChatKeptClosed() {
+    return !showChatOnMessage || (!isChatRoomVisible && isSidePanelPinned());
+}
+
+/**
+ * Polls and breakout rooms: dock in the side panel on open when there is room
+ * @param {string} name 'poll' | 'breakout'
+ * @param {boolean} isAutomatic not opened by the user: don't close the chat on an unsent message
+ */
+function openRoomPanel(name, isAutomatic = false) {
+    const { room } = dockableRooms[name];
+    room.style.animation = '';
+    room.style.top = '50%';
+    room.style.left = '50%';
+    const isWritingInChat = isChatPinned && !!msgerInput.value.trim();
+    if (!isMobileDevice && canChatBePinned() && !(isAutomatic && isWritingInChat)) dockRoom(name);
+}
+
+function closeRoomPanel(name) {
+    if (dockedRoom === name) undockRoom(name);
+    clearAutoUnpinnedPanel(name);
+    releaseSidePanel(name);
+}
+
+function setupRoomPin(name) {
+    const { pinBtn } = dockableRooms[name];
+    if (isMobileDevice) return elemDisplay(pinBtn, false);
+    setTippy(pinBtn, 'Toggle pin', 'bottom');
+    pinBtn.addEventListener('click', () => {
+        playSound('click');
+        clearAutoUnpinnedPanel(name);
+        if (dockedRoom !== name) return dockRoom(name);
+        undockRoom(name);
+        releaseSidePanel(name);
+    });
+}
+
+function dockRoom(name) {
+    const { room, header, pinBtn } = dockableRooms[name];
+    takeSidePanel(name);
+    animateVideoLayout();
+    videoMediaContainerPin();
+    dockedRoom = name;
+    refreshPinnedVideoLayout();
+    undragElement(room, header);
+    room.classList.add('poll-room-docked', 'panel-slide-in');
+    setWhiteboardControlState(pinBtn, true);
+    resizeVideoMedia();
+}
+
+function undockRoom(name) {
+    const { room, header, pinBtn } = dockableRooms[name];
+    animateVideoLayout();
+    videoMediaContainerUnpin();
+    dockedRoom = null;
+    refreshPinnedVideoLayout();
+    room.classList.remove('poll-room-docked', 'panel-slide-in');
+    room.style.animation = 'none'; // the open animation would play again
+    room.style.top = '50%';
+    room.style.left = '50%';
+    dragElement(room, header);
+    setWhiteboardControlState(pinBtn, false);
+    resizeVideoMedia();
+}
 
 function clearAutoUnpinnedPanel(panel) {
     if (autoUnpinnedPanel === panel) autoUnpinnedPanel = null;
@@ -16809,18 +17160,16 @@ function fitPinnedPanelsToWindow() {
     }
     if (!panel.canPin()) return;
     autoUnpinnedPanel = null;
-    if (!isChatPinned && !isCaptionPinned) panel.pin();
+    if (!isSidePanelPinned()) panel.pin();
 }
 
 /**
  * Toggle Chat Pin
  */
 function toggleChatPin() {
-    if (isCaptionPinned) {
-        return userLog('toast', 'Please unpin the Caption that appears to be currently pinned');
-    }
     isChatPinned ? chatUnpin() : chatPin();
     clearAutoUnpinnedPanel('chat');
+    if (!isChatPinned) releaseSidePanel('chat');
     playSound('click');
 }
 
@@ -16828,13 +17177,13 @@ function toggleChatPin() {
  * Handle chat pin
  */
 function chatPin() {
+    takeSidePanel('chat');
     animateVideoLayout();
     videoMediaContainerPin();
     chatPinned();
     isChatPinned = true;
     refreshPinnedVideoLayout();
     setChatPinnedLayout(true);
-    setColor(msgerTogglePin, 'lime');
     resizeVideoMedia();
     if (!isMobileDevice) {
         undragElement(msgerDraggable, msgerHeader);
@@ -16892,7 +17241,6 @@ function finishChatUnpin() {
     setChatPinnedLayout(false);
     //chatLeftCenter();
     chatCenter();
-    setColor(msgerTogglePin, 'white');
     if (!isMobileDevice) {
         dragElement(msgerDraggable, msgerHeader);
     }
@@ -16973,11 +17321,9 @@ function captionCenter() {
  * Toggle Caption Pin
  */
 function toggleCaptionPin() {
-    if (isChatPinned) {
-        return userLog('toast', 'Please unpin the Chat that appears to be currently pinned');
-    }
     isCaptionPinned ? captionUnpin() : captionPin();
     clearAutoUnpinnedPanel('caption');
+    if (!isCaptionPinned) releaseSidePanel('caption');
     playSound('click');
 }
 
@@ -16985,13 +17331,14 @@ function toggleCaptionPin() {
  * Handle caption pin
  */
 function captionPin() {
+    takeSidePanel('caption');
     animateVideoLayout();
     videoMediaContainerPin();
     captionPinned();
     isCaptionPinned = true;
     refreshPinnedVideoLayout();
     captionDraggable.classList.add('caption-pinned');
-    setColor(captionTogglePin, 'lime');
+    setWhiteboardControlState(captionTogglePin, true);
     resizeVideoMedia();
     if (!isMobileDevice) undragElement(captionDraggable, captionHeader);
     captionDraggable.classList.remove('panel-slide-in');
@@ -17044,7 +17391,7 @@ function finishCaptionUnpin() {
     captionDraggable.classList.remove('caption-pinned');
     //captionRightCenter();
     captionCenter();
-    setColor(captionTogglePin, 'white');
+    setWhiteboardControlState(captionTogglePin, false);
     if (!isMobileDevice) dragElement(captionDraggable, captionHeader);
 }
 
@@ -17170,7 +17517,9 @@ function hideChatRoomAndEmojiPicker() {
     msgerCPBtn.classList.remove('active');
     setTippy(chatRoomBtn, 'Open the chat (C)', bottomButtonsPlacement);
     syncChatToolbarButtons();
+    showButtonsBarAndMenu(); // phones hide it while the chat is open
     screenReaderAccessibility.announceMessage('Chat closed');
+    releaseSidePanel('chat');
 }
 
 /**
@@ -17187,7 +17536,9 @@ function hideCaptionBox() {
     captionIcon.className = 'fas fa-closed-captioning';
 
     isCaptionBoxVisible = false;
+    showButtonsBarAndMenu(); // phones hide it while the captions are open
     clearAutoUnpinnedPanel('caption');
+    releaseSidePanel('caption');
 }
 
 /**
@@ -17445,13 +17796,14 @@ function handleDataChannelChat(dataMessage, peer_id = '') {
     console.log('handleDataChannelChat', dataMessage);
 
     // chat message for me also
-    if (!isChatRoomVisible && showChatOnMessage) {
+    if (!isChatRoomVisible && !isChatKeptClosed()) {
         showChatRoomDraggable();
         chatRoomBtn.className = className.chatOff;
     }
     // show message from
-    if (!showChatOnMessage) {
+    if (isChatKeptClosed()) {
         userLog('toast', `New message from: ${msgFrom}`);
+        if (showChatOnMessage) queueSidePanel('chat');
     }
 
     if (msgPrivate) {
@@ -18055,28 +18407,28 @@ function isConversationCurrentlyVisible(type = 'public', peerName = '', peerId =
 }
 
 function getConversationMeta() {
+    const t = (text) => window.i18n?.t?.(text, 'labels') || text;
+
     if (activeConversation.type === 'private' && activeConversation.peerId === CHAT_GPT_PEER_ID) {
         return {
-            label: 'AI assistant',
+            label: t('AI assistant'),
             title: CHAT_GPT_NAME,
-            meta: `Direct messages with ${CHAT_GPT_NAME}.`,
             placeholder: `Ask ${CHAT_GPT_NAME}...`,
         };
     }
 
     if (activeConversation.type === 'private' && activeConversation.peerName) {
         return {
-            label: 'Private chat',
+            label: t('Private chat'),
             title: activeConversation.peerName,
-            meta: `Direct messages with ${activeConversation.peerName}.`,
+            isPeer: true,
             placeholder: `Message ${activeConversation.peerName}...`,
         };
     }
 
     return {
-        label: 'Current view',
-        title: 'All messages',
-        meta: 'Public messages appear here.',
+        label: t('Chat'),
+        title: t('Everyone'),
         placeholder: 'Write a message...',
     };
 }
@@ -18084,9 +18436,15 @@ function getConversationMeta() {
 function updateConversationUi() {
     const conversation = getConversationMeta();
 
-    if (msgerConversationLabel) msgerConversationLabel.textContent = conversation.label;
-    if (msgerConversationTitle) msgerConversationTitle.textContent = conversation.title;
-    if (msgerConversationMeta) msgerConversationMeta.textContent = conversation.meta;
+    // A participant name is not UI text: keep it out of the translations
+    const isPrivate = activeConversation.type === 'private';
+    msgerDraggable.classList.toggle('msger-private', isPrivate);
+    msgerConversationTitle.classList.toggle('notranslate', isPrivate);
+    msgerConversationTitle.title = isPrivate ? conversation.title : ''; // long names are cut
+    msgerConversationLabel.textContent = conversation.label;
+    msgerConversationTitle.textContent = conversation.title;
+    msgerPrivateIcon.classList.toggle('hidden', !conversation.isPeer);
+    msgerBackBtn.classList.toggle('hidden', !isPrivate);
     if (msgerInput) msgerInput.placeholder = conversation.placeholder;
 
     if (msgerRoomChatItem) {
@@ -18121,12 +18479,31 @@ function filterMessagesByConversation() {
     msgerChat.scrollTop = msgerChat.scrollHeight;
 }
 
+/**
+ * Each conversation has its own unsent text, so a private message can't be sent to everyone by mistake
+ */
+function switchChatDraft() {
+    // By name like the private messages: the text is still there if the participant comes back
+    const { type, peerName } = activeConversation;
+    const key = type === 'private' ? `private:${peerName.toLowerCase()}` : 'public';
+    if (key === chatDraftKey) return;
+    chatDrafts.set(chatDraftKey, { text: msgerInput.value, isPasted: isChatPasteTxt });
+    const { text = '', isPasted = false } = chatDrafts.get(key) || {};
+    chatDrafts.delete(key);
+    chatDraftKey = key;
+    msgerInput.value = text;
+    isChatPasteTxt = isPasted;
+    checkLineBreaks();
+}
+
 function setActiveConversation(type = 'public', peerName = '', peerId = '') {
     activeConversation = {
         type,
         peerName: filterXSS(peerName || ''),
         peerId: peerId || '',
     };
+    switchChatDraft();
+    isChatOpenedByParticipantsBtn = false; // the chat is in use now: closing the participants returns to it
 
     if (type === 'private' && peerId) {
         clearUnreadMessages('private', peerId);
@@ -18136,6 +18513,11 @@ function setActiveConversation(type = 'public', peerName = '', peerId = '') {
 
     updateConversationUi();
     filterMessagesByConversation();
+
+    if (isChatRoomVisible) {
+        const { label, title } = getConversationMeta();
+        screenReaderAccessibility.announceMessage(`${label}: ${title}`);
+    }
 }
 
 function isChatGPTConversationActive() {
@@ -18749,16 +19131,13 @@ function handleMsgerParticipantDropdownDocumentClick(event) {
 }
 
 function getMsgerParticipantDropdownActionMarkup(buttonId, iconClass, label, variant = 'default') {
-    const actionClass =
-        variant === 'danger'
-            ? 'dropdown-item app-dropdown-action msger-participant-action msger-participant-action-danger'
-            : 'dropdown-item app-dropdown-action msger-participant-action';
+    const actionClass = variant === 'danger' ? 'app-dropdown-action app-dropdown-danger' : 'app-dropdown-action';
 
     return `
         <li>
             <button id="${buttonId}" class="${actionClass}">
-                <span class="msger-participant-action-icon"><i class="${iconClass}"></i></span>
-                <span class="msger-participant-action-label">${label}</span>
+                <i class="${iconClass}"></i>
+                <span>${label}</span>
             </button>
         </li>
     `;
@@ -18775,9 +19154,9 @@ function getMsgerRoomActionsDropdownMarkup(idSuffix = '') {
         ${getMsgerParticipantDropdownActionMarkup(`noiseSuppressionOnEveryoneBtn${idSuffix}`, 'fas fa-wave-square', 'Enable noise suppression')}
         ${getMsgerParticipantDropdownActionMarkup(`noiseSuppressionOffEveryoneBtn${idSuffix}`, 'fas fa-volume-xmark', 'Disable noise suppression')}
         ${getMsgerParticipantDropdownDividerMarkup()}
-        ${getMsgerParticipantDropdownActionMarkup(`muteEveryoneBtn${idSuffix}`, 'fas fa-microphone', 'Mute everyone', 'danger')}
-        ${getMsgerParticipantDropdownActionMarkup(`hideEveryoneBtn${idSuffix}`, 'fas fa-video', 'Hide everyone', 'danger')}
-        ${getMsgerParticipantDropdownActionMarkup(`stopScreenEveryoneBtn${idSuffix}`, 'fas fa-desktop', 'Stop screen everyone', 'danger')}
+        ${getMsgerParticipantDropdownActionMarkup(`muteEveryoneBtn${idSuffix}`, 'fas fa-microphone', 'Mute everyone')}
+        ${getMsgerParticipantDropdownActionMarkup(`hideEveryoneBtn${idSuffix}`, 'fas fa-video', 'Hide everyone')}
+        ${getMsgerParticipantDropdownActionMarkup(`stopScreenEveryoneBtn${idSuffix}`, 'fas fa-desktop', 'Stop screen everyone')}
         ${getMsgerParticipantDropdownActionMarkup(`ejectEveryoneBtn${idSuffix}`, 'fas fa-right-from-bracket', 'Eject everyone', 'danger')}
     `;
 }
@@ -18820,9 +19199,9 @@ async function msgerAddPeers(peers) {
                     dropdownOptions = `
                         ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pKickOut`, 'fas fa-user-slash', 'Eject participant', 'danger')}
                         ${isBanEnabled ? getMsgerParticipantDropdownActionMarkup(`${peer_id}_pBan`, 'fas fa-ban', 'Ban participant', 'danger') : ''}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleAudio`, 'fas fa-microphone', 'Mute microphone', 'danger')}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleVideo`, 'fas fa-video', 'Stop video', 'danger')}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleScreen`, 'fas fa-desktop', 'Stop screen', 'danger')}
+                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleAudio`, 'fas fa-microphone', 'Mute microphone')}
+                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleVideo`, 'fas fa-video', 'Stop video')}
+                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleScreen`, 'fas fa-desktop', 'Stop screen')}
                         ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pSelectFile`, 'fas fa-upload', 'Send file')}
                         ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pSendVideoUrl`, 'fab fa-youtube', 'Share video or audio')}
                         ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pRequestGeo`, 'fas fa-location-dot', 'Request geolocation')}
@@ -18966,7 +19345,10 @@ function msgerRemovePeer(peer_id) {
     }
     delete unreadMessages.private[peer_id];
     refreshUnreadBadges();
-    if (isActiveConversation) setActiveConversation('public');
+    if (isActiveConversation) {
+        setActiveConversation('public');
+        msgerInput.blur(); // what is still being typed was for who left, not for everyone
+    }
     toggleMsgerParticipantsEmptyNotice();
 }
 
@@ -19435,7 +19817,6 @@ async function getChatGPTmessage(msg) {
                 ensureChatGPTConversationEntry();
                 setPeerChatAvatarImgName('left', CHAT_GPT_NAME);
                 appendMessage(CHAT_GPT_NAME, images.chatgpt, 'left', message, true, null, myPeerName);
-                cleanMessageInput();
                 speechInMessages ? speechMessage(true, CHAT_GPT_NAME, message) : playSound('message');
             }.bind(this)
         )
@@ -19460,7 +19841,7 @@ function showChatEmojiPicker() {
     if (isChatGifVisible) setChatGifOpen(false);
     if (isChatTranslateVisible) setChatTranslateOpen(false);
     elemDisplay(msgerEmojiPicker, true, 'block');
-    setColor(msgerEmojiBtn, isChatEmojiLocked ? 'lime' : '#FFFF00');
+    setColor(msgerEmojiBtn, isChatEmojiLocked ? 'var(--state-on)' : '#FFFF00');
     isChatEmojiVisible = true;
 }
 
@@ -19472,12 +19853,12 @@ function hideChatEmojiPicker() {
 }
 
 /**
- * Lock the open emoji picker (lime, like Markdown on) so it stays open when the mouse leaves
+ * Lock the open emoji picker (highlighted, like Markdown on) so it stays open when the mouse leaves
  * @param {boolean} isLocked
  */
 function setChatEmojiLocked(isLocked) {
     isChatEmojiLocked = isLocked;
-    if (isChatEmojiVisible) setColor(msgerEmojiBtn, isLocked ? 'lime' : '#FFFF00');
+    if (isChatEmojiVisible) setColor(msgerEmojiBtn, isLocked ? 'var(--state-on)' : '#FFFF00');
 }
 
 /**
@@ -19602,6 +19983,7 @@ function hideShowMySettings() {
     isMySettingsVisible = false;
     syncSettingsVideoPreview();
     videoMediaContainer.style.opacity = 1;
+    showButtonsBarAndMenu(); // phones hide it while the settings are open
     screenReaderAccessibility.announceMessage('Settings closed');
 }
 
@@ -20018,7 +20400,7 @@ function syncKeepButtonsVisibleBtn() {
     keepButtonsVisibleBtn.setAttribute('aria-pressed', String(active));
     const icon = keepButtonsVisibleBtn.querySelector('i');
     icon.className = 'fas fa-eye';
-    setColor(icon, active ? 'red' : 'var(--btn-bar-bg-color)');
+    setColor(icon, active ? 'var(--state-on)' : 'var(--btn-bar-bg-color)');
 }
 
 /**
@@ -20037,7 +20419,7 @@ function handleHideMe(isHideMeActive) {
     if (isHideMeActive) {
         if (isVideoPinned) myVideoPinBtn.click();
         elemDisplay(myVideoWrap, false);
-        setColor(hideMeIcon, 'red');
+        setColor(hideMeIcon, 'var(--state-on)');
         hideMeIcon.className = className.hideMeOn;
         playSound('off');
     } else {
@@ -20574,6 +20956,7 @@ async function emitPeerAction(peer_id, peerAction, extras = {}) {
     sendToServer('peerAction', {
         room_id: roomId,
         peer_id: peer_id,
+        peer_uuid: myPeerUUID,
         peer_avatar: myPeerAvatar,
         peer_use_video: useVideo,
         peer_name: myPeerName,
@@ -21791,6 +22174,14 @@ function toggleLockUnlockWhiteboard() {
 }
 
 /**
+ * Whiteboard: show the board when someone draws, without closing the pinned editor of who is writing
+ * (the drawings are kept and show when the board opens)
+ */
+function showWhiteboardForDrawing() {
+    if (!wbIsOpen && !editorIsPinned) toggleWhiteboard();
+}
+
+/**
  * Whiteboard: Show-Hide
  */
 function toggleWhiteboard() {
@@ -22079,21 +22470,9 @@ function setupWhiteboardPin() {
 function pinWhiteboard(silent = false) {
     if (!silent && !isPinSoundMuted) playSound('click');
     if (!wbIsOpen) toggleWhiteboard();
-    // Pinning ends focus mode: the pinned board and the strip must be visible
-    if (!isApplyingFocusMode) clearVideoFocusMode(false);
-    // Switch pin: the currently pinned tile goes back to the grid
-    if (isVideoPinned && pinnedVideoPlayerId) {
-        if (typeof restorePinnedVideoToGrid === 'function') restorePinnedVideoToGrid();
-        isVideoPinned = false;
-    }
-    wbHome = { parent: whiteboard.parentNode, next: whiteboard.nextSibling };
-    isVideoPinned = true;
-    toggleVideoPin(participantViewMode.value?.startsWith('speaker-') ? participantViewMode.value : 'speaker-left');
-    videoPinMediaContainer.appendChild(whiteboard);
-    elemDisplay(videoPinMediaContainer, true, 'block');
-    pinnedVideoPlayerId = 'whiteboard';
-    pinnedVideoPinButtonId = 'whiteboard__pin';
-    restorePinnedVideoToGrid = restoreWhiteboardHome;
+    // They share the pinned area: unpinned, the editor would float over the board
+    if (editorIsPinned) toggleEditor();
+    wbHome = pinPanelInVideoLayout(whiteboard, 'whiteboard__pin', restoreWhiteboardHome);
     wbIsPinned = true;
     whiteboard.classList.add('whiteboard-pinned');
     setWhiteboardControlState(getId('whiteboard__pin'), true);
@@ -22107,9 +22486,7 @@ function pinWhiteboard(silent = false) {
 function unpinWhiteboard() {
     if (!isPinSoundMuted) playSound('click');
     restoreWhiteboardHome();
-    removeVideoPinMediaContainer(null, true);
-    if (!isApplyingParticipantViewMode) setParticipantViewMode('grid', true, false);
-    adaptAspectRatio();
+    unpinPanelFromVideoLayout();
 }
 
 /**
@@ -23600,7 +23977,7 @@ function setWhiteboardParticipantNames(status) {
  */
 function handleWhiteboardPointer(config) {
     if (!config || !wbCanvas) return;
-    if (!wbIsOpen) toggleWhiteboard();
+    showWhiteboardForDrawing();
     wbUpdateParticipantLabel(config);
 }
 
@@ -23715,7 +24092,7 @@ function wbScheduleTextSync(obj) {
  */
 function handleWhiteboardObject(config) {
     if (!config || !wbCanvas) return;
-    if (!wbIsOpen) toggleWhiteboard();
+    showWhiteboardForDrawing();
 
     if (config.action === 'remove') {
         const existing = wbCanvas.getObjects().find((obj) => obj.wbId === config.object_id);
@@ -23885,7 +24262,7 @@ async function wbUpdate() {
  * @param {object} config data
  */
 function handleJsonToWbCanvas(config) {
-    if (!wbIsOpen) toggleWhiteboard();
+    showWhiteboardForDrawing();
     wbIsRedoing = true;
     wbIsApplyingRemote = true;
 
@@ -27250,18 +27627,16 @@ function setupQuickDeviceSwitchDropdowns() {
             if (isSelected) {
                 const icon = document.createElement('i');
                 icon.className = 'fas fa-check';
-                icon.style.marginRight = '0.5em';
                 btn.appendChild(icon);
             } else {
                 const spacer = document.createElement('span');
-                spacer.style.display = 'inline-block';
-                spacer.style.width = '1.25em';
+                spacer.style.flex = '0 0 18px'; // the check column
                 btn.appendChild(spacer);
             }
 
             const labelSpan = document.createElement('span');
             labelSpan.className = 'device-menu-label';
-            labelSpan.textContent = isSelected ? ` ${label}` : label;
+            labelSpan.textContent = label;
             btn.appendChild(labelSpan);
 
             // Live audio input level meter (microphones only)
@@ -27283,6 +27658,38 @@ function setupQuickDeviceSwitchDropdowns() {
         });
     }
 
+    /**
+     * Few short options of a select, side by side on one line
+     * @param {HTMLElement} menuEl
+     * @param {HTMLSelectElement} selectEl
+     * @param {string} title accessible name of the group
+     * @param {function} rebuildFn
+     */
+    function appendSegmentedOptions(menuEl, selectEl, title, rebuildFn) {
+        const group = document.createElement('div');
+        group.className = 'menu-segments';
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', window.i18n?.t(title, 'labels') || title);
+
+        for (const opt of selectEl.options) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'menu-segment';
+            btn.disabled = selectEl.disabled;
+            btn.setAttribute('aria-pressed', String(opt.value === selectEl.value));
+            btn.textContent = opt.firstChild?.__i18nSrc || opt.textContent;
+            btn.addEventListener('click', () => {
+                if (selectEl.value === opt.value) return;
+                selectEl.value = opt.value;
+                selectEl.dispatchEvent(new Event('change'));
+                rebuildFn();
+            });
+            group.appendChild(btn);
+        }
+
+        menuEl.appendChild(group);
+    }
+
     function rebuildVideoMenu() {
         if (!videoMenu) return;
         videoMenu.innerHTML = '';
@@ -27302,7 +27709,7 @@ function setupQuickDeviceSwitchDropdowns() {
             backgroundSection.setAttribute('aria-busy', String(backgroundEffectsBusy));
             backgroundSection.addEventListener('click', (event) => event.stopPropagation());
             appendMenuHeader(backgroundSection, 'fas fa-image', 'Background');
-            appendSelectOptions(backgroundSection, backgroundEffectSelect, 'Background unavailable', rebuildVideoMenu);
+            appendSegmentedOptions(backgroundSection, backgroundEffectSelect, 'Background', rebuildVideoMenu);
 
             if (backgroundEffectSelect.value === 'image') {
                 const imageGrid = document.createElement('div');

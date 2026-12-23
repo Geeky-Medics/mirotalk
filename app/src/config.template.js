@@ -2,7 +2,7 @@
 
 /**
  * ==============================================
- * MiroTalk P2P v.2.4.82 - Configuration File
+ * MiroTalk P2P v.2.5.12 - Configuration File
  * ==============================================
  *
  * This file is the central configuration source.
@@ -729,6 +729,10 @@ module.exports = {
      * Admins can override individual themes or add new ones.
      * The client merges these with built-in defaults, so you
      * only need to specify the properties you want to change.
+     * Panels and menus use flat colors derived from --select-bg.
+     * Override --surface-bg and --menu-bg to customize them.
+     * Polls, breakout rooms, editor and whiteboard highlight with --room-switch-accent / --dd-color.
+     * Override --panel-accent and --panel-action-bg (main buttons, white text) to customize them.
      * Dialog actions use --room-switch-accent / --dd-color and --select-bg.
      * Override --swal-confirm-bg and --swal-neutral-bg to customize them.
      * Button text contrast is selected automatically; destructive actions stay red.
@@ -749,7 +753,7 @@ module.exports = {
             '--msger-private-bg': 'radial-gradient(#0d2137, #061220)',
             '--wb-bg': 'radial-gradient(#0d2137, #061220)',
             '--elem-border-color': '1px solid rgba(56, 189, 248, 0.15)',
-            '--navbar-bg': 'rgba(6, 18, 32, 0.88)',
+            '--navbar-bg': 'rgba(6, 18, 32, 0.65)',
             '--select-bg': '#0f2a45',
             '--tab-btn-active': '#163d5e',
             '--box-shadow': '0px 4px 12px 0px rgba(0, 0, 0, 0.5)',
