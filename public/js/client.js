@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.5.12
+ * @version 2.5.13
  *
  */
 
@@ -1222,7 +1222,7 @@ function setButtonsToolTip() {
     setTippy(switchSounds, 'Toggle room notify sounds', 'right');
     setTippy(switchShare, "Show 'Share Room' popup on join.", 'right');
     setTippy(switchKeepButtonsVisible, 'Keep buttons always visible', 'right');
-    setTippy(switchKeepVideoButtonsVisible, 'Keep video buttons always visible', 'right');
+    setTippy(switchKeepVideoButtonsVisible, 'Always show video controls', 'right');
     setTippy(switchPinChatByDefault, 'Open chat pinned by default', 'right');
     setTippy(switchKeepAwake, 'Prevent the device from sleeping (if supported)', 'right');
     // Whiteboard buttons
@@ -2069,10 +2069,12 @@ async function handleConnect() {
     if (localVideoMediaStream && localAudioMediaStream) {
         await joinToChannel();
     } else {
+        const hidePermissionHint = showPermissionHintIfNeeded();
         await initEnumerateDevices();
         await restoreCameraBackground().catch((error) => console.warn('Unable to restore camera background', error));
         await setupLocalVideoMedia();
         await setupLocalAudioMedia();
+        hidePermissionHint();
         // Create camera tile (even if no camera, to show avatar)
         if (!useVideo || (!useVideo && !useAudio)) {
             await loadLocalMedia(new MediaStream(), 'video');
@@ -2664,7 +2666,7 @@ async function whoAreYou() {
     if (oidcIdentity.name && myPeerName) myPeerName = oidcIdentity.name;
 
     if (myPeerName) {
-        elemDisplay(loadingDiv, false);
+        hideLoadingCard();
 
         myPeerName = filterXSS(myPeerName);
 
@@ -2777,7 +2779,7 @@ async function whoAreYou() {
         showClass: { popup: 'animate__animated animate__fadeInDown' },
         hideClass: { popup: 'animate__animated animate__fadeOutUp' },
         willOpen: (popup) => {
-            elemDisplay(loadingDiv, false);
+            hideLoadingCard();
             // SweetAlert2 replaces the input id when inputLabel is set; restore it for existing lookups.
             const usernameInput = Swal.getInput();
             if (usernameInput) {
@@ -5913,6 +5915,39 @@ function syncButtonsBarReserve() {
 function updateButtonsBarPinnedOffset() {
     if (isMobileDevice || mainButtonsBarPosition !== 'horizontal') return;
     setSP('--bottom-btns-left', isSidePanelPinned() ? '37.5%' : buttonsBarPositionMap.horizontal['--bottom-btns-left']);
+}
+
+/**
+ * Show the camera/microphone hint on the loading card, unless access was already granted or denied.
+ * Does not delay the media request.
+ * @returns {function} call it when the media requests are done
+ */
+function showPermissionHintIfNeeded() {
+    const message = getId('loadingMessage');
+    let done = false;
+    const query = async (name) => {
+        try {
+            return (await navigator.permissions.query({ name })).state;
+        } catch (err) {
+            return 'prompt'; // Not supported by this browser: the prompt may appear
+        }
+    };
+    Promise.all([query('camera'), query('microphone')]).then((states) => {
+        if (!done && states.includes('prompt')) message.hidden = false;
+    });
+    return () => {
+        done = true;
+        message.hidden = true;
+    };
+}
+
+/**
+ * Fade out the loading card, then remove it from the layout
+ */
+function hideLoadingCard() {
+    loadingDiv.setAttribute('aria-busy', 'false');
+    loadingDiv.classList.add('loading-done');
+    setTimeout(() => elemDisplay(loadingDiv, false), 200); // same as the CSS transition
 }
 
 /**
@@ -14114,7 +14149,7 @@ async function setLocalMaxFps(maxFrameRate, type = 'camera') {
             type === 'camera'
                 ? (videoFpsSelect.selectedIndex = videoFpsSelectedIndex)
                 : (screenFpsSelect.selectedIndex = screenFpsSelectedIndex);
-            userLog('toast', "Your device doesn't support the selected fps, please select the another one.");
+            userLog('toast', "Your device doesn't support the selected frame rate. Please choose another one.");
         });
 }
 
@@ -14362,7 +14397,7 @@ function showButtonsBarAndMenu() {
  * @param {boolean} visible
  */
 function setButtonsBarAndMenuVisible(visible) {
-    // "Keep video buttons visible": the video headers never auto-hide with the bar
+    // "Always show video controls": the video headers never auto-hide with the bar
     if (visible || !lsSettings.keep_video_buttons_visible) toggleClassElements('navbar', visible ? 'flex' : 'none');
     toggleClassElements('videoPeerName', visible ? 'block' : 'none');
     elemDisplay(bottomButtons, visible, 'flex');
@@ -27543,7 +27578,7 @@ function setupQuickDeviceSwitchDropdowns() {
 
         const labelSpan = document.createElement('span');
         labelSpan.className = 'device-menu-label';
-        labelSpan.textContent = ` ${window.i18n?.t('Raise hand by gesture', 'labels') || 'Raise hand by gesture'}`;
+        labelSpan.textContent = ` ${window.i18n?.t('Hand raise gesture', 'labels') || 'Hand raise gesture'}`;
 
         const toggle = document.createElement('input');
         toggle.id = 'videoMenuGestureHandRaise';
