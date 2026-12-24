@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.5.21
+ * @version 2.6.10
  *
  */
 
@@ -78,10 +78,13 @@ const className = {
     fsOff: 'fas fa-expand-alt',
     msgPrivate: 'fas fa-paper-plane',
     geoLocation: 'fas fa-location-dot',
+    remoteControl: 'fas fa-computer-mouse',
     shareFile: 'fas fa-upload',
     shareVideoAudio: 'fab fa-youtube',
     kickOut: 'fas fa-sign-out-alt',
     ban: 'fas fa-ban',
+    makePresenter: 'fas fa-user-shield',
+    removePresenter: 'fas fa-user-minus',
     chatOn: 'fas fa-comment',
     chatOff: 'fas fa-comment',
     ghost: 'fas fa-ghost',
@@ -424,6 +427,7 @@ const tabRecordingBtn = getId('tabRecordingBtn');
 const recordingTypeSelect = getId('recordingTypeSelect');
 const recordingScreenOption = getId('recordingScreenOption');
 const tabProfileBtn = getId('tabProfileBtn');
+const tabSoundsBtn = getId('tabSoundsBtn');
 const tabShortcutsBtn = getId('tabShortcutsBtn');
 const tabConnectivityBtn = getId('tabConnectivityBtn');
 const tabNetworkBtn = getId('tabNetworkBtn');
@@ -445,6 +449,9 @@ const myPeerNameSetBtn = getId('myPeerNameSetBtn');
 const myProfileAvatarUploadBtn = getId('myProfileAvatarUploadBtn');
 const myProfileAvatarResetBtn = getId('myProfileAvatarResetBtn');
 const switchSounds = getId('switchSounds');
+const soundEventSwitches = document.querySelectorAll('#tabSounds [data-sound-event]');
+const soundEventsLockedHint = getId('soundEventsLockedHint');
+const soundEventsResetBtn = getId('soundEventsResetBtn');
 const switchShare = getId('switchShare');
 const switchKeepButtonsVisible = getId('switchKeepButtonsVisible');
 const keepButtonsVisibleBtn = getId('keepButtonsVisibleBtn');
@@ -783,7 +790,8 @@ let myPeerUUID = getUUID(); // Unique peer id
 let myPeerName = getPeerName();
 let myPeerAvatar = getPeerAvatar();
 let myToken = getPeerToken(); // peer JWT
-let isPresenter = false; // True Who init the room (aka first peer joined)
+let isPresenter = false; // True Who init the room (aka first peer joined), or who got the role from a presenter
+let configuredButtons = null; // Buttons before the rules of the role are applied
 let myHandStatus = false;
 let myVideoStatus = false;
 let myAudioStatus = false;
@@ -992,6 +1000,9 @@ let isBanEnabled = false;
 let isWaitingInLobby = false;
 let roomLobby = null;
 // rules set by the presenters (kept by the signaling server)
+let roomFollowMe = null;
+let remoteControl = null;
+let followMeView = null; // What follow me pinned or focused in my view { type, mediaId }
 let roomModeration = null;
 let isModerationJoinApplied = false;
 let isCameraOffOnJoin = false;
@@ -1995,6 +2006,9 @@ async function initClientPeer() {
     signalingSocket.on('roomBanned', handleRoomBanned);
     signalingSocket.on('lobby', handleLobby);
     signalingSocket.on('moderation', handleModeration);
+    signalingSocket.on('presenterRole', handlePresenterRole);
+    signalingSocket.on('remoteControl', (data) => remoteControl?.handleRequest(data));
+    signalingSocket.on('followMe', (data) => roomFollowMe?.update(data));
     signalingSocket.on('roomTimeLimitReached', handleRoomTimeLimitReached);
     signalingSocket.on('roomTimeLimit', handleRoomTimeLimit);
     signalingSocket.on('roomAction', handleRoomAction);
@@ -2162,13 +2176,7 @@ function handleServerInfo(config) {
     isLobbyEnabled = lobby === true;
     isBanEnabled = ban === true;
     closeLobbyWaiting();
-    if (!isPresenter) roomLobby?.clear();
     console.log('New connection - presenter status from server:', isPresenter);
-    isPeerPresenter.innerText = isPresenter;
-    setPresenterBadge(myVideoPeerName, isPresenter);
-    setPresenterBadge(getId('myScreenPeerName'), isPresenter);
-    updateEditorLockUI();
-    roomPolls?.render(); // presenter can manage every poll
 
     // Peer identified if presenter or not then....
     handleShortcuts();
@@ -2176,9 +2184,10 @@ function handleServerInfo(config) {
     roomModeration?.update({ rules: config.moderation });
     applyModerationOnJoin();
 
-    if (isRulesActive) {
-        handleRules(isPresenter);
-    }
+    remoteControl?.configure(config.remote_control);
+
+    applyPresenterStatus();
+    roomFollowMe?.join(config.follow_me);
 
     if (notify && peers_count == 1) showShareCardWhenReady();
     checkShareScreen();
@@ -2259,6 +2268,28 @@ function roomIsBusy() {
 }
 
 /**
+ * Update everything that depends on my presenter role, which can change during the meeting
+ */
+function applyPresenterStatus() {
+    if (!isPresenter) roomLobby?.clear();
+    isPeerPresenter.innerText = isPresenter;
+    setPresenterBadge(myVideoPeerName, isPresenter);
+    setPresenterBadge(getId('myScreenPeerName'), isPresenter);
+    updateEditorLockUI();
+    roomPolls?.render(); // presenter can manage every poll
+
+    if (isRulesActive) {
+        handleRules(isPresenter);
+    }
+
+    // Moderation menus of the participants panel
+    elemDisplay(msgerCPDropDownMenuBtn, isPresenter, '');
+    elemDisplay(msgerSidebarDropDownMenuBtn, isPresenter, '');
+    Object.keys(allPeers).forEach(updatePeerPresenterActions);
+    updateLeaveRoomTooltip(countPeerConnections() + 1);
+}
+
+/**
  * Presenter can do anything, for others you can limit
  * some functions by hidden the buttons etc.
  *
@@ -2266,6 +2297,10 @@ function roomIsBusy() {
  */
 function handleRules(isPresenter) {
     console.log('14. Peer isPresenter: ' + isPresenter + ' Reconnected to signaling server: ' + isPeerReconnected);
+    // The role can change during the meeting: start again from the configured buttons
+    if (configuredButtons) buttons = structuredClone(configuredButtons);
+    else configuredButtons = structuredClone(buttons);
+
     if (!isPresenter) {
         buttons.settings.showTabRoomParticipants = false;
         buttons.settings.showTabRoomSecurity = false;
@@ -2445,11 +2480,7 @@ function handleButtonsRule() {
     updateModeratorTab();
 
     // Whiteboard
-    elemDisplay(
-        whiteboardLockBtn,
-        buttons.whiteboard.whiteboardLockBtn,
-        buttons.whiteboard.whiteboardLockBtn ? 'flex' : undefined
-    );
+    updateWhiteboardLockUI();
     elemDisplay(whiteboardParticipantNamesControl, isPresenter, isPresenter ? 'flex' : undefined);
 
     // Shared editor
@@ -2467,7 +2498,8 @@ async function getButtons() {
         const serverButtons = response.data.message;
         if (serverButtons) {
             // Merge serverButtons into BUTTONS, keeping nested keys intact by performing a deep merge
-            buttons = mergeConfig(buttons || {}, serverButtons);
+            buttons = mergeConfig(configuredButtons || buttons || {}, serverButtons);
+            configuredButtons = null;
             console.log('AXIOS ROOM BUTTONS SETTINGS', {
                 serverButtons: serverButtons,
                 clientButtons: buttons,
@@ -5169,6 +5201,9 @@ async function handleRTCDataChannels(peer_id) {
                             case 'editor':
                                 roomEditor?.handleMessage(peer_id, dataMessage);
                                 break;
+                            case 'remoteControl':
+                                remoteControl?.handleAnswer(peer_id, dataMessage);
+                                break;
                             default:
                                 break;
                         }
@@ -7338,7 +7373,7 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
     const peer_hand_status = peers[peer_id]['peer_hand_status'];
     const peer_rec_status = peers[peer_id]['peer_rec_status'];
     const peer_privacy_status = peers[peer_id]['peer_privacy_status'];
-    const peer_presenter = peers[peer_id]['peer_presenter'];
+    const peer_presenter = (allPeers[peer_id] || peers[peer_id])['peer_presenter']; // may have changed since the join
 
     if (stream) console.log('LOAD REMOTE MEDIA STREAM TRACKS - PeerName:[' + peer_name + ']', stream.getTracks());
 
@@ -7361,8 +7396,11 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
             const remoteFileShareBtn = document.createElement('button');
             const remotePrivateMsgBtn = document.createElement('button');
             const remoteGeoLocationBtn = document.createElement('button');
+            const remoteControlBtn = document.createElement('button');
             const remotePeerKickOut = document.createElement('button');
             const remotePeerBan = document.createElement('button');
+            const remoteMakePresenterBtn = document.createElement('button');
+            const remoteRemovePresenterBtn = document.createElement('button');
             const remoteVideoToImgBtn = document.createElement('button');
             const remoteVideoFullScreenBtn = document.createElement('button');
             const remoteVideoPinBtn = document.createElement('button');
@@ -7417,6 +7455,11 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
             remoteGeoLocationBtn.setAttribute('id', peer_id + '_geoLocation');
             remoteGeoLocationBtn.className = className.geoLocation;
 
+            // remote control
+            remoteControlBtn.setAttribute('id', peer_id + '_remoteControl');
+            remoteControlBtn.className = className.remoteControl;
+            remoteControlBtn.setAttribute('aria-label', 'Remote control');
+
             // remote share file
             remoteFileShareBtn.setAttribute('id', peer_id + '_shareFile');
             remoteFileShareBtn.className = className.shareFile;
@@ -7438,6 +7481,14 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
             remotePeerBan.setAttribute('id', peer_id + '_ban');
             remotePeerBan.className = className.ban;
             remotePeerBan.setAttribute('aria-label', 'Ban participant');
+
+            // give or take back the presenter role
+            remoteMakePresenterBtn.setAttribute('id', peer_id + '_makePresenter');
+            remoteMakePresenterBtn.className = className.makePresenter;
+            remoteMakePresenterBtn.setAttribute('aria-label', 'Make presenter');
+            remoteRemovePresenterBtn.setAttribute('id', peer_id + '_removePresenter');
+            remoteRemovePresenterBtn.className = className.removePresenter;
+            remoteRemovePresenterBtn.setAttribute('aria-label', 'Remove presenter role');
 
             // remote video zoomIn/Out
             remoteVideoZoomInBtn.setAttribute('id', peer_id + 'videoZoomIn');
@@ -7545,10 +7596,10 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
                 remoteDropdownContent.appendChild(
                     createDropdownItem(remotePrivateMsgBtn, 'Private Message', remoteDropdownContent)
                 );
-            buttons.remote.showGeoLocationBtn &&
-                remoteDropdownContent.appendChild(
-                    createDropdownItem(remoteGeoLocationBtn, 'Geo Location', remoteDropdownContent)
-                );
+            // Presenter actions, see updatePeerPresenterActions
+            remoteDropdownContent.appendChild(
+                createDropdownItem(remoteGeoLocationBtn, 'Geo Location', remoteDropdownContent)
+            );
             buttons.remote.showFileShareBtn &&
                 remoteDropdownContent.appendChild(
                     createDropdownItem(remoteFileShareBtn, 'Send File', remoteDropdownContent)
@@ -7557,15 +7608,14 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
                 remoteDropdownContent.appendChild(
                     createDropdownItem(remoteVideoAudioUrlBtn, 'Send Video/Audio', remoteDropdownContent)
                 );
-            buttons.remote.showKickOutBtn &&
-                remoteDropdownContent.appendChild(
-                    createDropdownItem(remotePeerKickOut, 'Eject participant', remoteDropdownContent, true)
-                );
-            buttons.remote.showKickOutBtn &&
-                isBanEnabled &&
-                remoteDropdownContent.appendChild(
-                    createDropdownItem(remotePeerBan, 'Ban participant', remoteDropdownContent, true)
-                );
+            // Presenter actions, see updatePeerPresenterActions
+            remoteDropdownContent.append(
+                createDropdownItem(remoteControlBtn, 'Remote control', remoteDropdownContent),
+                createDropdownItem(remoteMakePresenterBtn, 'Make presenter', remoteDropdownContent),
+                createDropdownItem(remoteRemovePresenterBtn, 'Remove presenter role', remoteDropdownContent),
+                createDropdownItem(remotePeerKickOut, 'Eject participant', remoteDropdownContent, true),
+                createDropdownItem(remotePeerBan, 'Ban participant', remoteDropdownContent, true)
+            );
 
             remoteDropdownDiv.appendChild(remoteDropdownBtn);
             // Append dropdown content to body so it escapes overflow:hidden on .Camera
@@ -7664,8 +7714,11 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
             handleFileDragAndDrop(remoteMedia.id, peer_id);
 
             // handle kick out button event
-            buttons.remote.showKickOutBtn && handlePeerKickOutBtn(peer_id);
-            buttons.remote.showKickOutBtn && isBanEnabled && handlePeerBanBtn(peer_id);
+            handlePeerKickOutBtn(peer_id);
+            handlePeerBanBtn(peer_id);
+            remoteControlBtn.addEventListener('click', () => remoteControl?.ask(peer_id));
+            remoteMakePresenterBtn.addEventListener('click', () => confirmPresenterRole(peer_id, true));
+            remoteRemovePresenterBtn.addEventListener('click', () => confirmPresenterRole(peer_id, false));
 
             // set video privacy true
             peer_privacy_status && setVideoPrivacyStatus(remoteMedia.id, peer_privacy_status);
@@ -7684,7 +7737,8 @@ async function loadRemoteMediaStream(stream, peers, peer_id, kind) {
             handlePeerVideoBtn(peer_id);
 
             // handle remote geo location
-            buttons.remote.showGeoLocationBtn && handlePeerGeoLocation(peer_id, peer_name);
+            handlePeerGeoLocation(peer_id, peer_name);
+            updatePeerPresenterActions(peer_id);
             // handle remote private messages
             buttons.remote.showPrivateMessageBtn && handlePeerPrivateMsg(peer_id, peer_name, remotePrivateMsgBtn.id);
             // handle remote send file
@@ -9140,8 +9194,10 @@ function handleVideoPinUnpin(elemId, pnId, camId, peerId, isScreen = false) {
                 if (!isApplyingParticipantViewMode) setParticipantViewMode('grid', true, false);
             }
             adaptAspectRatio();
+            roomFollowMe?.layoutChanged();
         });
         scheduleParticipantViewRestore();
+        roomFollowMe?.tileAdded();
     }
 }
 
@@ -9169,6 +9225,7 @@ function pinPanelInVideoLayout(panel, pinButtonId, restore) {
     pinnedVideoPlayerId = panel.id;
     pinnedVideoPinButtonId = pinButtonId;
     restorePinnedVideoToGrid = restore;
+    roomFollowMe?.layoutChanged();
     return home;
 }
 
@@ -9597,6 +9654,8 @@ function handleSpeakerFocus(peerId) {
     // Talking for a second and no switch in the last seconds: short sounds don't flip the speaker
     if (now - speakerFocus.since < 1000 || now - speakerFocus.lastSwitch < 3000) return;
     if (pinnedVideoPlayerId === peerId + '___video') return;
+    // The presenter chose what I see
+    if (followMeView && pinnedVideoPlayerId === followMeView.mediaId) return;
     // A pinned screen share, whiteboard or editor stays the shared focus
     if (['whiteboard', 'editorRoom'].includes(pinnedVideoPlayerId) || String(pinnedVideoPlayerId).endsWith('___screen'))
         return;
@@ -9612,6 +9671,116 @@ function handleSpeakerFocus(peerId) {
         toggleVideoPin(participantViewMode.value);
     } finally {
         isApplyingParticipantViewMode = false;
+        isPinSoundMuted = wasPinSoundMuted;
+    }
+}
+
+// ####################################################
+// FOLLOW ME (see followMe.js)
+// The participants see the video or the screen the leading presenter pinned or focused
+// ####################################################
+
+function setupRoomFollowMe() {
+    roomFollowMe = new RoomFollowMe({
+        input: getId('switchFollowMe'),
+        send: (action, target) => {
+            if (action !== 'target') playSound('switch');
+            sendToServer('followMe', {
+                room_id: roomId,
+                peer_name: myPeerName,
+                peer_uuid: myPeerUUID,
+                action,
+                target,
+            });
+        },
+        getMyPeerId: () => myPeerId,
+        isPresenter: () => isPresenter,
+        getTarget: getFollowMeTarget,
+        applyTarget: applyFollowMeTarget,
+        notify: (text) => {
+            userLog('toast', `${icons.user} ${text}`, 'top', 5000);
+            screenReaderAccessibility.announceMessage(text);
+        },
+    });
+}
+
+/**
+ * What I pinned or focused. Only cameras and screens: whiteboard, editor and shared media open for everyone already
+ * @returns {object|null} { type, kind, peer_id }
+ */
+function getFollowMeTarget() {
+    const isFocus = isHideALLVideosActive && !!focusedVideo;
+    const mediaId = isFocus ? focusedVideo.media.id : isVideoPinned ? pinnedVideoPlayerId : null;
+    const type = isFocus ? 'focus' : 'pin';
+    if (mediaId === 'myVideo') return { type, kind: 'video', peer_id: myPeerId };
+    if (mediaId === 'myScreen') return { type, kind: 'screen', peer_id: myPeerId };
+    const [, peer_id, kind] = String(mediaId).match(/^(.+)___(video|screen)$/) || [];
+    return peer_id ? { type, kind, peer_id } : null;
+}
+
+/**
+ * @param {object} target { kind, peer_id }
+ * @returns {object|null} elements of the camera or screen tile, null when it is not in the room yet (or I hid myself)
+ */
+function getFollowMeTile({ kind, peer_id }) {
+    const isScreen = kind === 'screen';
+    const isMe = peer_id === myPeerId;
+    if (isMe && !isScreen && isHideMeActive) return null;
+    const media = getId(isMe ? (isScreen ? 'myScreen' : 'myVideo') : `${peer_id}___${kind}`);
+    const prefix = isMe ? (isScreen ? 'myScreen' : 'myVideo') : `${peer_id}_${isScreen ? 'screen_' : ''}`;
+    const pinBtn = getId(prefix + (isMe ? 'PinBtn' : 'pinUnpin'));
+    const focusBtn = getId(prefix + (isMe ? 'FocusMode' : 'focusMode'));
+    const wrap = media?.closest('.Camera, .Screen, #videoPinMediaContainer > div');
+    return media && wrap && pinBtn ? { media, wrap, pinBtn, focusBtn } : null;
+}
+
+/**
+ * Pin or focus what the leading presenter shows, or undo it. What I pinned or focused myself is left as it is
+ * @param {object|null} target
+ * @returns {boolean} false when the tile is not in the room yet
+ */
+function applyFollowMeTarget(target) {
+    const tile = target ? getFollowMeTile(target) : null;
+    // Focus mode is not available while my own video is hidden: pin instead
+    const isFocus = target?.type === 'focus' && !!tile?.focusBtn && !isHideMeActive;
+    const mediaId = tile?.media.id;
+
+    runFollowMeChange(() => {
+        const isPinnedByFollowMe = followMeView?.type === 'pin' && pinnedVideoPlayerId === followMeView.mediaId;
+        const isFocusedByFollowMe = followMeView?.type === 'focus' && focusedVideo?.media.id === followMeView.mediaId;
+        const isShown = isFocus ? focusedVideo?.media.id === mediaId : isVideoPinned && pinnedVideoPlayerId === mediaId;
+
+        if (!tile || !isShown) {
+            if (isFocusedByFollowMe) clearVideoFocusMode(!tile);
+            // From a pin to another one it is enough to switch
+            if (isPinnedByFollowMe && (!tile || isFocus)) getId(pinnedVideoPinButtonId)?.click();
+            if (!tile && (isPinnedByFollowMe || isFocusedByFollowMe)) scheduleParticipantViewRestore();
+            followMeView = null;
+        }
+        if (!tile || isShown) return;
+
+        if (isFocus) {
+            clearVideoFocusMode(false);
+            toggleVideoFocusMode(tile.wrap, tile.media, tile.focusBtn);
+        } else {
+            tile.pinBtn.click();
+            if (participantViewMode.value.startsWith('speaker-')) toggleVideoPin(participantViewMode.value);
+        }
+        followMeView = { type: isFocus ? 'focus' : 'pin', mediaId };
+    });
+    return !target || !!tile;
+}
+
+// Pin/unpin for follow me: no click sound and my chosen participant view is not changed
+function runFollowMeChange(change) {
+    const wasPinSoundMuted = isPinSoundMuted;
+    const wasApplyingView = isApplyingParticipantViewMode;
+    isPinSoundMuted = true;
+    isApplyingParticipantViewMode = true;
+    try {
+        change();
+    } finally {
+        isApplyingParticipantViewMode = wasApplyingView;
         isPinSoundMuted = wasPinSoundMuted;
     }
 }
@@ -9686,6 +9855,7 @@ function toggleVideoFocusMode(videoWrap, videoMedia, focusBtn) {
     // Resize after the hidden tiles are shown again, so the screen stage layout sees them
     resizeVideoMedia();
     if (!focus) restorePinnedViewAfterFocus();
+    roomFollowMe?.layoutChanged();
 }
 
 /**
@@ -9705,6 +9875,7 @@ function clearVideoFocusMode(restoreView = true) {
     for (const child of videoMediaContainer.children) child.style.display = 'block';
     resizeVideoMedia();
     restorePinnedViewAfterFocus();
+    roomFollowMe?.layoutChanged();
 }
 
 // Pin/unpin for focus mode: no click sound and no saved 'grid' view
@@ -9952,6 +10123,7 @@ function removeVideoPinMediaContainer(peer_id, force_remove = false) {
             videoMediaContainerPin();
         }
         resizeVideoMedia();
+        roomFollowMe?.layoutChanged();
     }
 }
 
@@ -12076,7 +12248,7 @@ function setPollTab(tab) {
  */
 function showPollPanel(tab) {
     // togglePoll plays the open sound
-    pollIsOpen ? playSound('newMessage') : togglePoll({ isAutomatic: true });
+    pollIsOpen ? playSound('newMessage', { event: 'notice' }) : togglePoll({ isAutomatic: true });
     setPollTab(tab);
 }
 
@@ -12114,7 +12286,7 @@ function handleQuizEvent(quiz, event, isMine) {
             showPollPanel('quiz');
             break;
         case 'reveal':
-            playSound('newMessage');
+            playSound('newMessage', { event: 'notice' });
             break;
         default:
             break;
@@ -12163,7 +12335,7 @@ function handlePollCreated(poll, isMine) {
     if (isMine) return;
     // togglePoll plays the open sound; an open panel keeps its tab (e.g. a running quiz)
     if (pollIsOpen) {
-        playSound('newMessage');
+        playSound('newMessage', { event: 'notice' });
     } else {
         togglePoll({ isAutomatic: true });
         setPollTab('polls');
@@ -12188,7 +12360,7 @@ function handlePollCreated(poll, isMine) {
 function togglePoll({ isAutomatic = false, silent = false } = {}) {
     pollIsOpen = !pollIsOpen;
     if (pollIsOpen) {
-        if (!silent) playSound('newMessage');
+        if (!silent) playSound('newMessage', { event: isAutomatic ? 'notice' : 'interface' });
         if (isMobileDevice && settingsExtraMenu) {
             settingsExtraMenu.classList.remove('show');
             settingsExtraMenu.classList.add('hidden');
@@ -12395,7 +12567,7 @@ async function handleBreakoutMove(data) {
     const url = getBreakoutRoomURL(room_id);
 
     if (reason !== 'self') {
-        playSound('newMessage');
+        playSound('newMessage', { event: 'notice' });
         let text = translateDialogText('The breakout rooms have been closed.');
         if (!is_main) {
             text = translateDialogText('You are moving to {room}').replace('{room}', room_name);
@@ -12958,7 +13130,16 @@ function setMySettingsBtn() {
             undefined,
             notifyBySound
         );
+        refreshSoundEventSwitches();
         playSound('switch');
+    });
+    soundEventSwitches.forEach((input) => {
+        input.addEventListener('change', () => {
+            setSoundEventChoices({ ...lsSettings.sound_events, [input.dataset.soundEvent]: input.checked });
+        });
+    });
+    soundEventsResetBtn.addEventListener('click', () => {
+        setSoundEventChoices({});
     });
     switchShare.addEventListener('change', (e) => {
         notify = e.currentTarget.checked;
@@ -13427,6 +13608,9 @@ function setupMySettings() {
     tabProfileBtn.addEventListener('click', (e) => {
         openTab(e, 'tabProfile');
     });
+    tabSoundsBtn.addEventListener('click', (e) => {
+        openTab(e, 'tabSounds');
+    });
     tabShortcutsBtn.addEventListener('click', (e) => {
         openTab(e, 'tabShortcuts');
     });
@@ -13731,6 +13915,8 @@ function setupMySettings() {
     });
     setupRoomLobby();
     setupRoomModeration();
+    setupRoomFollowMe();
+    setupRemoteControl();
 }
 
 /**
@@ -13887,6 +14073,37 @@ function setKeyboardShortcuts(enabled) {
 }
 
 /**
+ * @returns {object} state used by SoundEvents
+ */
+function getSoundEventsState() {
+    return { config: buttons.sounds, choices: lsSettings.sound_events };
+}
+
+/**
+ * Save the events explicitly turned on or off by the user, the others follow the server defaults
+ * @param {object} choices event -> boolean
+ */
+function setSoundEventChoices(choices) {
+    lsSettings.sound_events = choices;
+    lS.setSettings(lsSettings);
+    refreshSoundEventSwitches();
+}
+
+/**
+ * Settings > Sounds: show what plays now
+ */
+function refreshSoundEventSwitches() {
+    const state = getSoundEventsState();
+    const isLocked = state.config?.locked === true;
+    soundEventSwitches.forEach((input) => {
+        input.checked = SoundEvents.isEnabled(input.dataset.soundEvent, state);
+        input.disabled = isLocked || !notifyBySound;
+    });
+    soundEventsLockedHint.classList.toggle('hidden', !isLocked);
+    soundEventsResetBtn.classList.toggle('hidden', isLocked || !Object.keys(state.choices || {}).length);
+}
+
+/**
  * Load settings from local storage
  */
 function loadSettingsFromLocalStorage() {
@@ -13929,6 +14146,7 @@ function loadSettingsFromLocalStorage() {
     isSpeakingHighlight = lsSettings.speaking_highlight !== false;
     isShortcutsEnabled = lsSettings.keyboard_shortcuts;
     switchSounds.checked = notifyBySound;
+    refreshSoundEventSwitches();
     switchShare.checked = notify;
     switchKeepButtonsVisible.checked = isKeepButtonsVisible;
     switchKeepVideoButtonsVisible.checked = lsSettings.keep_video_buttons_visible === true;
@@ -17884,7 +18102,7 @@ function handleDataChannelChat(dataMessage, peer_id = '') {
 
     // chat message for me also
     if (!isChatRoomVisible && !isChatKeptClosed()) {
-        showChatRoomDraggable();
+        showChatRoomDraggable(true); // the message plays its own sound
         chatRoomBtn.className = className.chatOff;
     }
     // show message from
@@ -17907,7 +18125,9 @@ function handleDataChannelChat(dataMessage, peer_id = '') {
 
     setPeerChatAvatarImgName('left', msgFrom, msgFromAvatar);
     appendMessage(msgFrom, leftChatAvatar, 'left', msg, msgPrivate, msgId, msgFrom, peer_id || msgFromId);
-    speechInMessages ? speechMessage(true, msgFrom, msg) : playSound('chatMessage');
+    speechInMessages
+        ? speechMessage(true, msgFrom, msg)
+        : playSound('chatMessage', { event: msgPrivate ? 'chatPrivate' : 'chatPublic' });
 
     // Screen reader announcement for incoming chat message
     if (!speechInMessages) {
@@ -19264,9 +19484,6 @@ function renderMsgerRoomActionsDropdown(dropdownContent, idSuffix = '') {
 async function msgerAddPeers(peers) {
     // console.log("peers", peers);
 
-    // Check if I am a presenter
-    const peer_presenter = peers[myPeerId] && peers[myPeerId]['peer_presenter'];
-
     // add all current Participants
     for (const peer_id in peers) {
         const peer_name = peers[peer_id]['peer_name'];
@@ -19283,28 +19500,20 @@ async function msgerAddPeers(peers) {
                           ? genGravatar(peer_name)
                           : genAvatarSvg(peer_name, 24);
 
-                // Dropdown menu options based on isPresenter
-                let dropdownOptions = '';
-
-                if (peer_presenter) {
-                    dropdownOptions = `
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pKickOut`, 'fas fa-user-slash', 'Eject participant', 'danger')}
-                        ${isBanEnabled ? getMsgerParticipantDropdownActionMarkup(`${peer_id}_pBan`, 'fas fa-ban', 'Ban participant', 'danger') : ''}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleAudio`, 'fas fa-microphone', 'Mute microphone')}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleVideo`, 'fas fa-video', 'Stop video')}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleScreen`, 'fas fa-desktop', 'Stop screen')}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pSelectFile`, 'fas fa-upload', 'Send file')}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pSendVideoUrl`, 'fab fa-youtube', 'Share video or audio')}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pRequestGeo`, 'fas fa-location-dot', 'Request geolocation')}
-                    `;
-                } else {
-                    elemDisplay(msgerCPDropDownMenuBtn, false);
-                    elemDisplay(msgerSidebarDropDownMenuBtn, false);
-                    dropdownOptions = `
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pSelectFile`, 'fas fa-upload', 'Send file')}
-                        ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pSendVideoUrl`, 'fab fa-youtube', 'Share video or audio')}
-                    `;
-                }
+                // The presenter actions are shown or hidden by updatePeerPresenterActions
+                const dropdownOptions = `
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pMakePresenter`, className.makePresenter, 'Make presenter')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pRemovePresenter`, className.removePresenter, 'Remove presenter role')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pKickOut`, 'fas fa-user-slash', 'Eject participant', 'danger')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pBan`, 'fas fa-ban', 'Ban participant', 'danger')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleAudio`, 'fas fa-microphone', 'Mute microphone')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleVideo`, 'fas fa-video', 'Stop video')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleScreen`, 'fas fa-desktop', 'Stop screen')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pSelectFile`, 'fas fa-upload', 'Send file')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pSendVideoUrl`, 'fab fa-youtube', 'Share video or audio')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pRequestGeo`, 'fas fa-location-dot', 'Request geolocation')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pRemoteControl`, className.remoteControl, 'Remote control')}
+                `;
 
                 const msgerPrivateDiv = renderRoomTemplate('tpl-msger-private-entry', {
                     text: {
@@ -19336,11 +19545,23 @@ async function msgerAddPeers(peers) {
                 msgerCPList.scrollTop += 500;
 
                 const msgerPrivateBtn = getId(peer_id + '_pMsgBtn');
-                setPresenterBadge(msgerPrivateBtn, peers[peer_id]['peer_presenter']);
+                updatePeerPresenterActions(peer_id);
                 const msgerPrivateKickOutBtn = getId(peer_id + '_pKickOut');
-                getId(peer_id + '_pBan')?.addEventListener('click', (e) => {
+                getId(peer_id + '_pBan').addEventListener('click', (e) => {
                     e.preventDefault();
                     kickOut(peer_id, true);
+                });
+                getId(peer_id + '_pRemoteControl').addEventListener('click', (e) => {
+                    e.preventDefault();
+                    remoteControl?.ask(peer_id);
+                });
+                getId(peer_id + '_pMakePresenter').addEventListener('click', (e) => {
+                    e.preventDefault();
+                    confirmPresenterRole(peer_id, true);
+                });
+                getId(peer_id + '_pRemovePresenter').addEventListener('click', (e) => {
+                    e.preventDefault();
+                    confirmPresenterRole(peer_id, false);
                 });
                 const msgerPrivateToggleAudioBtn = getId(peer_id + '_pToggleAudio');
                 const msgerPrivateToggleVideoBtn = getId(peer_id + '_pToggleVideo');
@@ -19909,7 +20130,9 @@ async function getChatGPTmessage(msg) {
                 ensureChatGPTConversationEntry();
                 setPeerChatAvatarImgName('left', CHAT_GPT_NAME);
                 appendMessage(CHAT_GPT_NAME, images.chatgpt, 'left', message, true, null, myPeerName);
-                speechInMessages ? speechMessage(true, CHAT_GPT_NAME, message) : playSound('message');
+                speechInMessages
+                    ? speechMessage(true, CHAT_GPT_NAME, message)
+                    : playSound('chatMessage', { event: 'chatPrivate' });
             }.bind(this)
         )
         .catch((err) => {
@@ -20690,7 +20913,7 @@ function setPeerAudioStatus(peer_id, status) {
     if (peerAudioStatus) {
         setMediaButtonsClass([{ element: peerAudioStatus, status, mediaType: 'audio' }]);
         setTippy(peerAudioStatus, status ? 'Participant audio is on' : 'Participant audio is off', 'bottom');
-        status ? playSound('on') : playSound('off');
+        playSound(status ? 'on' : 'off', { event: 'participants' });
     }
     if (peerAudioVolume) {
         elemDisplay(peerAudioVolume, status);
@@ -20856,9 +21079,9 @@ function getOutputGainNode(elem, volume) {
  * @param {string} peer_id socket.id
  */
 function handlePeerAudioBtn(peer_id) {
-    if (!buttons.remote.audioBtnClickAllowed) return;
     const peerAudioBtn = getId(peer_id + '_audioStatus');
     peerAudioBtn.onclick = () => {
+        if (!buttons.remote.audioBtnClickAllowed) return;
         if (peerAudioBtn.className === className.audioOn) {
             isPresenter
                 ? disablePeer(peer_id, 'audio')
@@ -20872,9 +21095,10 @@ function handlePeerAudioBtn(peer_id) {
  * @param {string} peer_id socket.id
  */
 function handlePeerVideoBtn(peer_id) {
-    if (!useVideo || !buttons.remote.videoBtnClickAllowed) return;
+    if (!useVideo) return;
     const peerVideoBtn = getId(peer_id + '_videoStatus');
     peerVideoBtn.onclick = () => {
+        if (!buttons.remote.videoBtnClickAllowed) return;
         if (peerVideoBtn.className === className.videoOn) {
             isPresenter
                 ? disablePeer(peer_id, 'video')
@@ -20982,7 +21206,7 @@ function setPeerVideoStatus(peer_id, status) {
         if (peerVideoStatus) {
             setMediaButtonsClass([{ element: peerVideoStatus, status: true, mediaType: 'video' }]);
             setTippy(peerVideoStatus, 'Participant video is on', 'bottom');
-            playSound('on');
+            playSound('on', { event: 'participants' });
         }
     } else {
         displayElements([
@@ -20994,7 +21218,7 @@ function setPeerVideoStatus(peer_id, status) {
         if (peerVideoStatus) {
             setMediaButtonsClass([{ element: peerVideoStatus, status: false, mediaType: 'video' }]);
             setTippy(peerVideoStatus, 'Participant video is off', 'bottom');
-            playSound('off');
+            playSound('off', { event: 'participants' });
         }
     }
 }
@@ -21340,50 +21564,49 @@ function handleRoomGif(message, duration = 5000) {
  * @param {object} message
  */
 function handleEmojiSound(message) {
-    const path = '../sounds/emoji/';
-    const force = true; // play even if sound effects are off
+    const options = { event: 'reactions', path: '../sounds/emoji/' };
     switch (message.shortcodes) {
         case ':+1:':
         case ':ok_hand:':
-            playSound('ok', force, path);
+            playSound('ok', options);
             break;
         case ':-1:':
-            playSound('boo', force, path);
+            playSound('boo', options);
             break;
         case ':clap:':
-            playSound('applause', force, path);
+            playSound('applause', options);
             break;
         case ':smiley:':
         case ':grinning:':
-            playSound('smile', force, path);
+            playSound('smile', options);
             break;
         case ':joy:':
-            playSound('laughs', force, path);
+            playSound('laughs', options);
             break;
         case ':tada:':
-            playSound('congrats', force, path);
+            playSound('congrats', options);
             break;
         case ':open_mouth:':
-            playSound('woah', force, path);
+            playSound('woah', options);
             break;
         case ':trumpet:':
-            playSound('trombone', force, path);
+            playSound('trombone', options);
             break;
         case ':kissing_heart:':
-            playSound('kiss', force, path);
+            playSound('kiss', options);
             break;
         case ':heart:':
         case ':hearts:':
-            playSound('heart', force, path);
+            playSound('heart', options);
             break;
         case ':rocket:':
-            playSound('rocket', force, path);
+            playSound('rocket', options);
             break;
         case ':sparkles:':
         case ':star:':
         case ':star2:':
         case ':dizzy:':
-            playSound('tinkerbell', force, path);
+            playSound('tinkerbell', options);
             break;
         // ...
         default:
@@ -21508,7 +21731,7 @@ function setMyAudioOff(peer_name) {
     audioBtn.className = className.audioOff;
     setMyAudioStatus(myAudioStatus);
     userLog('toast', `${icons.user} ${peer_name} \n has disabled your audio`, 'top', 6000);
-    playSound('off');
+    playSound('off', { event: 'notice' });
 }
 
 /**
@@ -21522,7 +21745,7 @@ function setMyAudioOn(peer_name) {
     audioBtn.className = className.audioOn;
     setMyAudioStatus(myAudioStatus);
     userLog('toast', `${icons.user} ${peer_name} \n has enabled your audio`, 'top', 6000);
-    playSound('on');
+    playSound('on', { event: 'notice' });
 }
 
 /**
@@ -21542,7 +21765,7 @@ function setMyVideoOff(peer_name) {
     videoBtn.className = className.videoOff;
     setMyVideoStatus(myVideoStatus);
     userLog('toast', `${icons.user} ${peer_name} \n has disabled your video`, 'top', 6000);
-    playSound('off');
+    playSound('off', { event: 'notice' });
 }
 
 /**
@@ -21553,7 +21776,7 @@ function setMyScreenOff(peer_name) {
     if (isScreenStreaming) {
         toggleScreenSharing();
         userLog('toast', `${icons.user} ${peer_name} \n has stopped your screen sharing`, 'top', 6000);
-        playSound('off');
+        playSound('off', { event: 'notice' });
     }
 }
 
@@ -21997,7 +22220,7 @@ function setupRoomLobby() {
             return isValidEmail(name) ? genGravatar(name) : genAvatarSvg(name, 32);
         },
         onNewPeers: (peers) => {
-            playSound('notify');
+            playSound('notify', { event: 'lobby' });
             const message =
                 peers.length === 1
                     ? roomLobby.t('{name} is waiting in the lobby').replace('{name}', peers[0].peer_name || 'Guest')
@@ -22066,6 +22289,164 @@ function handleModeration(data) {
 }
 
 /**
+ * Show on a participant (video menu and participants list) the actions my role allows, and its presenter badge
+ * @param {string} peer_id socket.id
+ */
+function updatePeerPresenterActions(peer_id) {
+    const { peer_presenter, peer_presenter_granted } = allPeers[peer_id] || {};
+    const { showKickOutBtn, showGeoLocationBtn, showPresenterRoleBtn } = buttons.remote;
+    const canMakePresenter = isPresenter && showPresenterRoleBtn && !peer_presenter;
+    const canRemoteControl = !!remoteControl?.canAsk();
+    const canRemovePresenter = isPresenter && showPresenterRoleBtn && !!peer_presenter_granted;
+
+    const actions = {
+        _geoLocation: showGeoLocationBtn,
+        _kickOut: showKickOutBtn,
+        _ban: showKickOutBtn && isBanEnabled,
+        _remoteControl: canRemoteControl,
+        _pRemoteControl: canRemoteControl,
+        _makePresenter: canMakePresenter,
+        _removePresenter: canRemovePresenter,
+        _pMakePresenter: canMakePresenter,
+        _pRemovePresenter: canRemovePresenter,
+        _pKickOut: isPresenter,
+        _pBan: isPresenter && isBanEnabled,
+        _pToggleAudio: isPresenter,
+        _pToggleVideo: isPresenter,
+        _pToggleScreen: isPresenter,
+        _pRequestGeo: isPresenter,
+    };
+    for (const [suffix, allowed] of Object.entries(actions)) {
+        const item = getId(peer_id + suffix)?.closest('.navbar-dropdown-item, li');
+        if (!item) continue;
+        // Priority: the items of the video menu are displayed with !important
+        if (allowed) item.style.removeProperty('display');
+        else item.style.setProperty('display', 'none', 'important');
+    }
+
+    ['_name', '_screen_name', '_pMsgBtn'].forEach((suffix) => {
+        setPresenterBadge(getId(peer_id + suffix), peer_presenter);
+    });
+}
+
+/**
+ * Remote control with RustDesk (see remoteControl.js), when enabled by the server
+ */
+function setupRemoteControl() {
+    remoteControl = new RemoteControl({
+        fire: (options) => {
+            playSound('newMessage', { event: 'notice' });
+            return Swal.fire({
+                background: swBg,
+                position: 'center',
+                showClass: { popup: 'animate__animated animate__fadeInDown' },
+                hideClass: { popup: 'animate__animated animate__fadeOutUp' },
+                ...options,
+            });
+        },
+        render: renderRoomTemplate,
+        sendRequest: (peer_id) =>
+            sendToServer('remoteControl', {
+                room_id: roomId,
+                peer_name: myPeerName,
+                peer_uuid: myPeerUUID,
+                peer_id,
+            }),
+        sendAnswer: (peer_id, answer) => {
+            const channel = chatDataChannels[peer_id];
+            if (channel?.readyState !== 'open') return false;
+            channel.send(JSON.stringify({ type: 'remoteControl', ...answer }));
+            return true;
+        },
+        isPresenter: () => isPresenter,
+        getPeerName: (peer_id) => (peerConnections[peer_id] && allPeers[peer_id]?.peer_name) || '',
+        notify: (type, text) => userLog(type, text, 'top-end', 6000),
+        copy: copyTextToClipboard,
+        open: (url) => (document.location = url),
+    });
+}
+
+/**
+ * Presenters: confirm before giving the presenter role to a participant, or taking it back
+ * @param {string} peer_id socket.id
+ * @param {boolean} grant
+ */
+function confirmPresenterRole(peer_id, grant) {
+    if (!isPresenter || !allPeers[peer_id]) return;
+
+    const text = grant
+        ? translateDialogText('{name} will be able to moderate the room: mute or eject participants, lock the room...')
+        : translateDialogText('{name} will no longer be able to moderate the room.');
+
+    playSound('newMessage');
+    Swal.fire({
+        background: swBg,
+        position: 'center',
+        icon: 'question',
+        title: grant ? 'Make presenter' : 'Remove presenter role',
+        text: text.replace('{name}', () => allPeers[peer_id].peer_name),
+        showCancelButton: true,
+        confirmButtonText: grant ? 'Make presenter' : 'Remove presenter role',
+        cancelButtonText: 'Cancel',
+        showClass: { popup: 'animate__animated animate__fadeInDown' },
+        hideClass: { popup: 'animate__animated animate__fadeOutUp' },
+    }).then((result) => {
+        if (!result.isConfirmed) return;
+        sendToServer('presenterRole', {
+            room_id: roomId,
+            peer_name: myPeerName,
+            peer_uuid: myPeerUUID,
+            peer_id,
+            grant,
+        });
+    });
+}
+
+/**
+ * The presenter role of a peer changed: given or taken back by a presenter,
+ * or given by the server because no presenter was left in the room
+ * @param {object} data { peer_id, peer_name, is_presenter, by, whiteboard_locked }
+ */
+function handlePresenterRole(data) {
+    const { peer_id, peer_name, is_presenter, by, whiteboard_locked } = data;
+    const isMe = peer_id === myPeerId;
+
+    if (allPeers[peer_id]) {
+        allPeers[peer_id].peer_presenter = is_presenter;
+        allPeers[peer_id].peer_presenter_granted = is_presenter;
+    }
+
+    if (isMe) {
+        isPresenter = is_presenter;
+        const wasWhiteboardLocked = wbIsLock;
+        wbIsLock = whiteboard_locked;
+        applyPresenterStatus();
+        if (wbIsLock || wasWhiteboardLocked) wbDrawing(isPresenter || !wbIsLock);
+        roomFollowMe?.sync(); // presenters don't follow
+    } else {
+        updatePeerPresenterActions(peer_id);
+    }
+
+    let message;
+    if (isMe && is_presenter) {
+        message = by
+            ? translateDialogText('{by} made you a presenter')
+            : translateDialogText('The presenter left: you are now the presenter');
+    } else if (isMe) {
+        message = translateDialogText('{by} removed your presenter role');
+    } else {
+        message = is_presenter
+            ? translateDialogText('{name} is now a presenter')
+            : translateDialogText('{name} is no longer a presenter');
+    }
+    message = message.replace('{by}', () => by).replace('{name}', () => peer_name);
+
+    if (isMe) playSound('notify');
+    userLog('toast', `${icons.user} ${message}`, 'top', 5000);
+    screenReaderAccessibility.announceMessage(message);
+}
+
+/**
  * Show the moderation settings to the presenters only
  */
 function updateModeratorTab() {
@@ -22107,7 +22488,7 @@ async function applyModerationOnJoin() {
  */
 function showLobbyWaiting() {
     isWaitingInLobby = true;
-    playSound('notify');
+    playSound('notify', { event: 'lobby' });
     Swal.fire({
         allowOutsideClick: false,
         allowEscapeKey: false,
@@ -22310,16 +22691,8 @@ function handleWhiteboardToggle() {
 function toggleLockUnlockWhiteboard() {
     wbIsLock = !wbIsLock;
 
-    const btnToShow = wbIsLock ? whiteboardUnlockBtn : whiteboardLockBtn;
-    const btnToHide = wbIsLock ? whiteboardLockBtn : whiteboardUnlockBtn;
-    const btnColor = wbIsLock ? 'red' : 'white';
-    const action = wbIsLock ? 'lock' : 'unlock';
-
-    elemDisplay(btnToShow, true, 'flex');
-    elemDisplay(btnToHide, false);
-    setColor(whiteboardUnlockBtn, btnColor);
-
-    whiteboardAction(getWhiteboardAction(action));
+    updateWhiteboardLockUI();
+    whiteboardAction(getWhiteboardAction(wbIsLock ? 'lock' : 'unlock'));
 
     userLog(
         'switch',
@@ -24539,27 +24912,29 @@ function handleWhiteboardAction(config, logMe = true) {
             if (wbIsOpen) toggleWhiteboard();
             break;
         case 'lock':
-            if (!isPresenter) {
-                elemDisplay(whiteboardTitle, false);
-                elemDisplay(whiteboardOptions, false);
-                elemDisplay(whiteboardBtn, false);
-                wbDrawing(false);
-                wbIsLock = true;
-            }
-            break;
         case 'unlock':
-            if (!isPresenter) {
-                elemDisplay(whiteboardTitle, true, 'flex');
-                elemDisplay(whiteboardOptions, true, 'flex');
-                elemDisplay(whiteboardBtn, true);
-                wbDrawing(true);
-                wbIsLock = false;
-            }
+            wbIsLock = action === 'lock';
+            updateWhiteboardLockUI();
+            if (!isPresenter) wbDrawing(!wbIsLock);
             break;
         //...
         default:
             break;
     }
+}
+
+/**
+ * Update the whiteboard buttons according to presenter role and lock state
+ */
+function updateWhiteboardLockUI() {
+    const canEdit = isPresenter || !wbIsLock;
+    const canLock = buttons.whiteboard.whiteboardLockBtn;
+    elemDisplay(whiteboardTitle, canEdit, 'flex');
+    elemDisplay(whiteboardOptions, canEdit, 'flex');
+    elemDisplay(whiteboardBtn, canEdit && buttons.main.showWhiteboardBtn);
+    elemDisplay(whiteboardLockBtn, canLock && !wbIsLock, 'flex');
+    elemDisplay(whiteboardUnlockBtn, canLock && wbIsLock, 'flex');
+    setColor(whiteboardUnlockBtn, wbIsLock ? 'red' : 'white');
 }
 
 /**
@@ -25101,7 +25476,7 @@ function handleFileInfo(config) {
  * https://developer.mozilla.org/en-US/docs/Web/API/Blob
  */
 function endDownload() {
-    playSound('download');
+    playSound('download', { event: 'fileReceived' });
 
     // save received file into Blob
     const blob = new Blob(incomingFileData);
@@ -26135,7 +26510,6 @@ function handleVideoPlayer(config) {
  * @param {string} peer_id socket.id
  */
 function handlePeerKickOutBtn(peer_id) {
-    if (!buttons.remote.showKickOutBtn) return;
     const peerKickOutBtn = getId(peer_id + '_kickOut');
     peerKickOutBtn.addEventListener('click', (e) => {
         isPresenter
@@ -26983,13 +27357,16 @@ function msgPopup(icon, message, position = 'top-end', timer) {
 }
 
 /**
+ * Play a meeting sound, if the user wants to hear it
  * https://notificationsounds.com/notification-sounds
- * @param {string} name audio to play
- * @param {boolean} force audio
- * @param {string} path of sound files
+ * @param {string} name sound file name
+ * @param {object} options
+ * @param {string} options.event SoundEvents event, when the file is not used for its usual one
+ * @param {boolean} options.force play it whatever the sound settings are
+ * @param {string} options.path sound path
  */
-async function playSound(name, force = false, path = '../sounds/') {
-    if (!notifyBySound && !force) return;
+async function playSound(name, { event, force = false, path = '../sounds/' } = {}) {
+    if (!force && (!notifyBySound || !SoundEvents.shouldPlay(name, event, getSoundEventsState()))) return;
     const sound = path + name + '.mp3';
     if (playSoundBuffer(sound)) return;
     const audioToPlay = new Audio(sound);
@@ -27131,7 +27508,7 @@ async function playSpeaker(deviceId = null, name, path = '../sounds/') {
             console.error('Cannot play test sound:', err);
         }
     } else {
-        playSound(name, true);
+        playSound(name, { force: true });
     }
 }
 

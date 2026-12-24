@@ -2,7 +2,7 @@
 
 /**
  * ==============================================
- * MiroTalk P2P v.2.5.21 - Configuration File
+ * MiroTalk P2P v.2.6.10 - Configuration File
  * ==============================================
  *
  * This file is the central configuration source.
@@ -204,6 +204,17 @@ module.exports = {
     // effect (the first participant to join is the presenter). Empty by default.
     presenters: parseJsonEnv(process.env.PRESENTERS, []),
 
+    // ==========================================
+    // Presenter Handover
+    // ==========================================
+    // When no presenter is left in a room, the participant who joined first becomes presenter after delaySeconds,
+    // unless a presenter comes back in time. With OIDC, host protection or user auth only authenticated participants
+    // can take over. Presenters can always give the role to other participants from the participants list.
+    presenterHandover: {
+        enabled: getEnvBoolean(process.env.PRESENTER_HANDOVER_ENABLED, true),
+        delaySeconds: Number(process.env.PRESENTER_HANDOVER_DELAY) || 30,
+    },
+
     // ##########################################################
     // 4. WEBRTC (STUN/TURN)
     // ##########################################################
@@ -299,6 +310,29 @@ module.exports = {
     // Matches the authenticated identity or the browser peer_uuid (guests can evade it by clearing the browser storage).
     ban: {
         enabled: getEnvBoolean(process.env.ROOM_BAN_ENABLED, true),
+    },
+
+    // ==========================================
+    // Remote Control (RustDesk)
+    // ==========================================
+    // Browsers can't move the mouse or type in the system, so MiroTalk only handles the consent: a presenter asks,
+    // the participant accepts and shares its RustDesk ID + one-time password (peer-to-peer, never through this server),
+    // and the presenter opens RustDesk (https://rustdesk.com). Both need the RustDesk app. Disabled by default.
+    // - downloadUrl      : where to get RustDesk, http(s):// or /path. Empty: the setup page /remote-control/setup when
+    //                      server.idServer is set, else rustdesk.com
+    // - downloadUrlPublic: true = setup page open to anyone, false = only with the link sent with a request (15 min)
+    // - server           : your self-hosted RustDesk server, shown on the setup page
+    //                      (key = contents of id_ed25519.pub, never the private key)
+    remoteControl: {
+        enabled: getEnvBoolean(process.env.REMOTE_CONTROL_ENABLED),
+        downloadUrl: process.env.REMOTE_CONTROL_DOWNLOAD_URL || '',
+        downloadUrlPublic: getEnvBoolean(process.env.REMOTE_CONTROL_DOWNLOAD_URL_PUBLIC),
+        server: {
+            idServer: process.env.REMOTE_CONTROL_SERVER_HOST || '',
+            relayServer: process.env.REMOTE_CONTROL_SERVER_RELAY || '',
+            apiServer: process.env.REMOTE_CONTROL_SERVER_API || '',
+            key: process.env.REMOTE_CONTROL_SERVER_KEY || '',
+        },
     },
 
     // ==========================================
@@ -855,6 +889,7 @@ module.exports = {
             videoBtnClickAllowed: getEnvBoolean(process.env.REMOTE_VIDEO_BUTTON_CLICK_ALLOWED, true),
             showVideoPipBtn: getEnvBoolean(process.env.ENABLE_PIP, true),
             showKickOutBtn: getEnvBoolean(process.env.SHOW_EJECT_BUTTON, true),
+            showPresenterRoleBtn: getEnvBoolean(process.env.SHOW_PRESENTER_ROLE_BUTTON, true), // Presenters only
             showSnapShotBtn: getEnvBoolean(process.env.SHOW_SNAPSHOT_BUTTON, true),
             showFileShareBtn: getEnvBoolean(process.env.SHOW_SEND_FILE, true),
             showShareVideoAudioBtn: getEnvBoolean(process.env.SHOW_SEND_VIDEO, true),
@@ -872,6 +907,20 @@ module.exports = {
         },
         whiteboard: {
             whiteboardLockBtn: getEnvBoolean(process.env.SHOW_WB_LOCK),
+        },
+        // Meeting sounds, on or off for each event. Priority: locked -> user's choice -> these defaults
+        sounds: {
+            chatPublic: getEnvBoolean(process.env.SOUND_CHAT_PUBLIC, true), // Public chat messages
+            chatPrivate: getEnvBoolean(process.env.SOUND_CHAT_PRIVATE, true), // Private messages and ChatGPT replies
+            fileReceived: getEnvBoolean(process.env.SOUND_FILE_RECEIVED, true), // Files received
+            participants: getEnvBoolean(process.env.SOUND_PARTICIPANTS, true), // People joining or leaving, turning their microphone or camera on or off
+            raiseHand: getEnvBoolean(process.env.SOUND_RAISE_HAND, true), // Raised hands
+            reactions: getEnvBoolean(process.env.SOUND_REACTIONS, true), // Emoji reactions
+            lobby: getEnvBoolean(process.env.SOUND_LOBBY, true), // Lobby requests
+            recording: getEnvBoolean(process.env.SOUND_RECORDING, true), // Recording start and stop
+            interface: getEnvBoolean(process.env.SOUND_INTERFACE, true), // Clicks, panels, downloads and own devices
+            chatInterval: Math.max(Number(process.env.SOUND_CHAT_INTERVAL || 5) || 0, 0), // Seconds between two chat sounds, 0 = no limit
+            locked: getEnvBoolean(process.env.SOUND_LOCKED), // Users can't change the events, only turn all sounds off
         },
     },
 };

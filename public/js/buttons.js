@@ -78,6 +78,7 @@ let buttons = {
         videoBtnClickAllowed: true,
         showVideoPipBtn: true,
         showKickOutBtn: true,
+        showPresenterRoleBtn: true,
         showSnapShotBtn: true,
         showFileShareBtn: true,
         showShareVideoAudioBtn: true,
@@ -95,5 +96,18 @@ let buttons = {
     },
     whiteboard: {
         whiteboardLockBtn: false,
+    },
+    sounds: {
+        chatPublic: true,
+        chatPrivate: true,
+        fileReceived: true,
+        participants: true,
+        raiseHand: true,
+        reactions: true,
+        lobby: true,
+        recording: true,
+        interface: true,
+        chatInterval: 5, // seconds
+        locked: false,
     },
 };
