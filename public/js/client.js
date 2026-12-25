@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.6.12
+ * @version 2.6.21
  *
  */
 
@@ -1004,6 +1004,7 @@ let roomFollowMe = null;
 let remoteControl = null;
 let followMeView = null; // What follow me pinned or focused in my view { type, mediaId }
 let roomModeration = null;
+let aiAccess = null;
 let isModerationJoinApplied = false;
 let isCameraOffOnJoin = false;
 let isKeepButtonsVisible = false;
@@ -1197,6 +1198,9 @@ function setButtonsToolTip() {
     setTippy(msgerCleanTextBtn, 'Clear', 'top');
     setTippy(msgerPasteBtn, 'Paste', 'top');
     setTippy(msgerSendBtn, 'Send', 'top');
+    setTippy(msgerShowChatOnMsg, 'Open chat on new messages', 'bottom');
+    setTippy(msgerSpeechMsg, 'Read incoming messages aloud', 'bottom');
+    setTippy(msgerTime12h, 'Use 12-hour AM/PM time', 'bottom');
     // Chat participants buttons
     setTippy(msgerCPCloseBtn, 'Close', 'bottom');
     // Caption buttons
@@ -1204,7 +1208,8 @@ function setButtonsToolTip() {
     setTippy(captionMaxBtn, 'Maximize', 'bottom');
     setTippy(captionMinBtn, 'Minimize', 'bottom');
     setTippy(captionTogglePin, 'Toggle caption pin', 'bottom');
-    setTippy(captionTheme, 'Ghost theme', 'bottom');
+    setTippy(captionTheme, 'Toggle transparency', 'bottom');
+    setTippy(transcriptShowOnMsgEl, 'Open captions on new transcripts', 'bottom');
     setTippy(transcriptSendToAllEl, 'When enabled, your transcription will be sent to all participants', 'bottom');
     setTippy(
         transcriptWhisperModeEl,
@@ -2006,6 +2011,7 @@ async function initClientPeer() {
     signalingSocket.on('roomBanned', handleRoomBanned);
     signalingSocket.on('lobby', handleLobby);
     signalingSocket.on('moderation', handleModeration);
+    signalingSocket.on('aiAccess', (data) => aiAccess?.update(data));
     signalingSocket.on('presenterRole', handlePresenterRole);
     signalingSocket.on('remoteControl', (data) => remoteControl?.handleRequest(data));
     signalingSocket.on('followMe', (data) => roomFollowMe?.update(data));
@@ -2187,6 +2193,7 @@ function handleServerInfo(config) {
     remoteControl?.configure(config.remote_control);
 
     applyPresenterStatus();
+    aiAccess?.update({ access: config.ai_access, silent: true });
     roomFollowMe?.join(config.follow_me);
 
     if (notify && peers_count == 1) showShareCardWhenReady();
@@ -4672,21 +4679,20 @@ async function getCreateRoomToken(room_id) {
 }
 
 /**
- * Short-lived token proving the OIDC session is a configured presenter (PRESENTERS), null otherwise
+ * Short-lived tokens of the OIDC session: the logged-in user, and whether it is a configured presenter (PRESENTERS)
  * @param {string} room_id
- * @returns {Promise<string|null>} token or null
+ * @returns {Promise<object>} { token?, userToken? }
  */
-async function getOidcPresenterToken(room_id) {
+async function getOidcTokens(room_id) {
     try {
         const response = await fetch(`/oidcPresenterToken?room=${encodeURIComponent(room_id)}`, {
             credentials: 'same-origin',
         });
-        if (!response.ok) return null;
-        const data = await response.json();
-        return data?.token || null;
+        if (!response.ok) return {};
+        return (await response.json()) || {};
     } catch (err) {
-        console.warn('OIDC presenter token not available', err);
-        return null;
+        console.warn('OIDC tokens not available', err);
+        return {};
     }
 }
 
@@ -4696,10 +4702,7 @@ async function getOidcPresenterToken(room_id) {
 async function joinToChannel() {
     console.log('12. join to channel', roomId);
     await loadOidcIdentity();
-    const [createRoomToken, oidcPresenterToken] = await Promise.all([
-        getCreateRoomToken(roomId),
-        getOidcPresenterToken(roomId),
-    ]);
+    const [createRoomToken, oidcTokens] = await Promise.all([getCreateRoomToken(roomId), getOidcTokens(roomId)]);
     sendToServer('join', {
         join_data_time: getDataTimeString(),
         channel: roomId,
@@ -4711,7 +4714,8 @@ async function joinToChannel() {
         peer_token: myToken,
         create_room_token: createRoomToken,
         identity_token: oidcIdentity.token,
-        oidc_presenter_token: oidcPresenterToken,
+        oidc_presenter_token: oidcTokens.token || null,
+        oidc_user_token: oidcTokens.userToken || null,
         peer_video: useVideo,
         peer_audio: useAudio,
         peer_video_status: myVideoStatus,
@@ -10770,8 +10774,8 @@ function setChatRoomBtn() {
         playSound('switch');
         showChatOnMessage = e.currentTarget.checked;
         showChatOnMessage
-            ? userLog('switch', 'Chat will be shown, when you receive a new message', undefined, undefined, true)
-            : userLog('switch', 'Chat not will be shown, when you receive a new message', undefined, undefined, false);
+            ? userLog('switch', 'Auto-open chat ON', undefined, undefined, true)
+            : userLog('switch', 'Auto-open chat OFF', undefined, undefined, false);
         lsSettings.show_chat_on_msg = showChatOnMessage;
         lS.setSettings(lsSettings);
     });
@@ -10782,14 +10786,8 @@ function setChatRoomBtn() {
             playSound('switch');
             speechInMessages = e.currentTarget.checked;
             speechInMessages
-                ? userLog(
-                      'switch',
-                      'When You receive a new message, it will be converted into speech',
-                      undefined,
-                      undefined,
-                      true
-                  )
-                : userLog('switch', 'You have disabled speech messages', undefined, undefined, false);
+                ? userLog('switch', 'Read incoming messages aloud ON', undefined, undefined, true)
+                : userLog('switch', 'Read incoming messages aloud OFF', undefined, undefined, false);
             lsSettings.speech_in_msg = speechInMessages;
             lS.setSettings(lsSettings);
         });
@@ -11022,20 +11020,8 @@ function setCaptionRoomBtn() {
             playSound('switch');
             transcriptShowOnMsg = e.currentTarget.checked;
             transcriptShowOnMsg
-                ? userLog(
-                      'switch',
-                      'Caption will be shown, when you receive a new transcript',
-                      undefined,
-                      undefined,
-                      true
-                  )
-                : userLog(
-                      'switch',
-                      'Caption will not be shown, when you receive a new transcript',
-                      undefined,
-                      undefined,
-                      false
-                  );
+                ? userLog('switch', 'Auto-open captions ON', undefined, undefined, true)
+                : userLog('switch', 'Auto-open captions OFF', undefined, undefined, false);
             lsSettings.transcript_show_on_msg = transcriptShowOnMsg;
             lS.setSettings(lsSettings);
         });
@@ -13957,6 +13943,7 @@ function setupMySettings() {
     });
     setupRoomLobby();
     setupRoomModeration();
+    setupAiAccess();
     setupRoomFollowMe();
     setupRemoteControl();
 }
@@ -17890,6 +17877,9 @@ async function sendChatMessage(text) {
         return userLog('info', "Can't send message, no participants in the room");
     }
 
+    // Not allowed: keep the text
+    if (isChatGPTConversationActive() && aiAccess && !aiAccess.canUse('chatGPT')) return aiAccess.warn('chatGPT');
+
     if (isChatTranslating) return;
 
     // Translate my outgoing message (not for the ChatGPT conversation)
@@ -18913,6 +18903,7 @@ function ensureChatGPTConversationEntry() {
     if (!msgerCPList || !buttons.chat.showChatGPTBtn || getId(CHAT_GPT_PEER_ID + '_pMsgDiv')) {
         return;
     }
+    if (aiAccess && !aiAccess.canUse('chatGPT')) return;
 
     const chatGPTEntry = renderRoomTemplate('tpl-chatgpt-participant-entry', {
         text: {
@@ -18940,6 +18931,21 @@ function ensureChatGPTConversationEntry() {
     toggleMsgerParticipantsEmptyNotice();
     refreshUnreadBadges();
     updateConversationUi();
+}
+
+/**
+ * My access to the AI assistants, or the people I can allow to use them, changed
+ */
+function applyAiAccess() {
+    if (aiAccess.canUse('chatGPT')) {
+        ensureChatGPTConversationEntry();
+    } else {
+        // Drafts are kept by conversation: what is being typed for ChatGPT does not continue in the public chat
+        if (isChatGPTConversationActive()) setActiveConversation('public');
+        getId(CHAT_GPT_PEER_ID + '_pMsgDiv')?.remove();
+        toggleMsgerParticipantsEmptyNotice();
+    }
+    Object.keys(allPeers).forEach(updatePeerPresenterActions);
 }
 
 /**
@@ -19546,6 +19552,8 @@ async function msgerAddPeers(peers) {
                 const dropdownOptions = `
                     ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pMakePresenter`, className.makePresenter, 'Make presenter')}
                     ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pRemovePresenter`, className.removePresenter, 'Remove presenter role')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pAllowChatGPT`, 'fas fa-robot', 'Allow ChatGPT')}
+                    ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pRemoveChatGPT`, 'fas fa-robot', 'Remove ChatGPT access')}
                     ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pKickOut`, 'fas fa-user-slash', 'Eject participant', 'danger')}
                     ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pBan`, 'fas fa-ban', 'Ban participant', 'danger')}
                     ${getMsgerParticipantDropdownActionMarkup(`${peer_id}_pToggleAudio`, 'fas fa-microphone', 'Mute microphone')}
@@ -19604,6 +19612,14 @@ async function msgerAddPeers(peers) {
                 getId(peer_id + '_pRemovePresenter').addEventListener('click', (e) => {
                     e.preventDefault();
                     confirmPresenterRole(peer_id, false);
+                });
+                getId(peer_id + '_pAllowChatGPT').addEventListener('click', (e) => {
+                    e.preventDefault();
+                    aiAccess?.setPeer('chatGPT', peer_id, true);
+                });
+                getId(peer_id + '_pRemoveChatGPT').addEventListener('click', (e) => {
+                    e.preventDefault();
+                    aiAccess?.setPeer('chatGPT', peer_id, false);
                 });
                 const msgerPrivateToggleAudioBtn = getId(peer_id + '_pToggleAudio');
                 const msgerPrivateToggleVideoBtn = getId(peer_id + '_pToggleVideo');
@@ -22322,6 +22338,35 @@ function setupRoomModeration() {
 }
 
 /**
+ * Who can use the AI assistants (see aiAccess.js): decided by the server, chosen by the presenters it allows
+ */
+function setupAiAccess() {
+    aiAccess = new AiAccess({
+        providers: {
+            chatGPT: {
+                name: CHAT_GPT_NAME,
+                select: getId('chatGPTAccessSelect'),
+                hint: getId('chatGPTAccessHint'),
+            },
+        },
+        send: (data) => {
+            playSound('switch');
+            sendToServer('aiAccess', {
+                room_id: roomId,
+                peer_name: myPeerName,
+                peer_uuid: myPeerUUID,
+                ...data,
+            });
+        },
+        onChange: applyAiAccess,
+        notify: (type, text) => {
+            userLog(type, text, 'top-end', 5000);
+            screenReaderAccessibility.announceMessage(text);
+        },
+    });
+}
+
+/**
  * Moderation rules changed by a presenter
  * @param {object} data { rules, rule?, status? }
  */
@@ -22339,6 +22384,7 @@ function updatePeerPresenterActions(peer_id) {
     const canMakePresenter = isPresenter && showPresenterRoleBtn && !peer_presenter;
     const canRemoteControl = !!remoteControl?.canAsk();
     const canRemovePresenter = isPresenter && showPresenterRoleBtn && !!peer_presenter_granted;
+    const chatGPTAction = buttons.chat.showChatGPTBtn && aiAccess?.getPeerAction('chatGPT', peer_id, !!peer_presenter);
 
     const actions = {
         _geoLocation: showGeoLocationBtn,
@@ -22350,6 +22396,8 @@ function updatePeerPresenterActions(peer_id) {
         _removePresenter: canRemovePresenter,
         _pMakePresenter: canMakePresenter,
         _pRemovePresenter: canRemovePresenter,
+        _pAllowChatGPT: chatGPTAction === 'allow',
+        _pRemoveChatGPT: chatGPTAction === 'remove',
         _pKickOut: isPresenter,
         _pBan: isPresenter && isBanEnabled,
         _pToggleAudio: isPresenter,
@@ -22493,6 +22541,7 @@ function handlePresenterRole(data) {
 function updateModeratorTab() {
     const canModerate = buttons.settings.showTabModerator && isPresenter;
     elemDisplay(tabModeratorBtn, canModerate);
+    elemDisplay(getId('chatGPTAccessRow'), buttons.chat.showChatGPTBtn, 'table-row');
     if (!canModerate && tabModeratorBtn.classList.contains('active')) tabRoomBtn.click();
 }
 

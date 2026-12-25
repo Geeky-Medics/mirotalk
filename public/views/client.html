@@ -794,14 +794,14 @@
                                 <li>
                                     <div id="msgerShowChatOnMsgDiv" class="menu-switch-row">
                                         <i class="fa-solid fa-eye"></i>
-                                        <span>Show on msg</span>
+                                        <span>Auto-open chat</span>
                                         <input id="msgerShowChatOnMsg" class="toggle" type="checkbox" checked />
                                     </div>
                                 </li>
                                 <li id="msgerSpeechMsgDiv">
                                     <div class="menu-switch-row">
                                         <i class="fas fa-volume-high"></i>
-                                        <span>Speech msg</span>
+                                        <span>Read aloud</span>
                                         <input id="msgerSpeechMsg" class="toggle" type="checkbox" />
                                     </div>
                                 </li>
@@ -815,7 +815,7 @@
                                 </li>
                                 <li>
                                     <button id="msgerTheme" class="app-dropdown-action" type="button">
-                                        <i class="fas fa-ghost"></i> <span>Ghost theme</span>
+                                        <i class="fas fa-ghost"></i> <span>Toggle transparency</span>
                                     </button>
                                 </li>
                                 <li>
@@ -1127,7 +1127,7 @@
                                 <li>
                                     <div class="menu-switch-row">
                                         <i class="fa-solid fa-eye"></i>
-                                        <span>Show on msg</span>
+                                        <span>Auto-open</span>
                                         <input id="transcriptShowOnMsg" class="toggle" type="checkbox" checked />
                                     </div>
                                 </li>
@@ -1943,6 +1943,29 @@
                                             aria-label="Block new polls and quizzes"
                                             data-moderation-rule="polls_cant_create"
                                         />
+                                    </td>
+                                </tr>
+                                <tr id="chatGPTAccessRow">
+                                    <td class="w-80">
+                                        <div class="title">
+                                            <i class="fas fa-robot"></i>
+                                            <span class="settings-option-copy">
+                                                <strong>Who can use ChatGPT</strong>
+                                                <small id="chatGPTAccessHint">Choose who can use it in this room</small>
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <select
+                                            id="chatGPTAccessSelect"
+                                            class="ai-access-select"
+                                            aria-label="Who can use ChatGPT"
+                                        >
+                                            <option value="everyone">Everyone</option>
+                                            <option value="presenters">Presenters</option>
+                                            <option value="selected">Selected people</option>
+                                            <option value="nobody">Nobody</option>
+                                        </select>
                                     </td>
                                 </tr>
                             </table>
@@ -4118,6 +4141,7 @@ Note</textarea>
         <script defer src="../js/breakout.js"></script>
         <script defer src="../js/lobby.js"></script>
         <script defer src="../js/roomModeration.js"></script>
+        <script defer src="../js/aiAccess.js"></script>
         <script defer src="../js/followMe.js"></script>
         <script defer src="../js/remoteControl.js"></script>
         <script defer src="../js/videoGrid.js"></script>
