@@ -267,7 +267,7 @@
                 ></button>
                 <button
                     id="initAutoFramingBtn"
-                    class="fas fa-expand"
+                    class="fas fa-expand icon-auto-framing"
                     type="button"
                     aria-label="Auto framing"
                     aria-pressed="false"
@@ -334,6 +334,10 @@
                     class="form-select text-light bg-dark select-with-icon select-icon-mic"
                     aria-label="Select microphone"
                 ></select>
+                <div id="initBluetoothHint" class="bluetooth-hint" role="status" hidden>
+                    <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                    <span>Bluetooth mic: audio quality may be limited. Try the built-in or a wired mic.</span>
+                </div>
                 <select
                     id="initSpeakerSelect"
                     class="form-select text-light bg-dark select-with-icon select-icon-speaker"
@@ -773,8 +777,8 @@
                     <div class="msger-header-options">
                         <button id="msgerCPBtn" class="fas fa-users msger-header-participants-btn hidden"></button>
                         <button id="msgerTogglePin" class="fas fa-map-pin"></button>
-                        <button id="msgerMaxBtn" class="fas fa-expand"></button>
-                        <button id="msgerMinBtn" class="fas fa-compress"></button>
+                        <button id="msgerMaxBtn" class="far fa-window-maximize"></button>
+                        <button id="msgerMinBtn" class="far fa-window-restore"></button>
                         <div class="dropdown-custom">
                             <button
                                 class="dropdown-toggle-custom"
@@ -993,6 +997,12 @@
                                 </div>
                             </section>
 
+                            <!-- STOP READING MESSAGES ALOUD -->
+                            <button id="msgerStopSpeakingBtn" class="msger-stop-speaking-btn hidden" type="button">
+                                <i class="fas fa-circle-stop"></i>
+                                <span>Stop speech</span>
+                            </button>
+
                             <div class="msger-inputarea">
                                 <textarea
                                     rows="1"
@@ -1105,8 +1115,8 @@
                     </div>
                     <div class="caption-header-options">
                         <button id="captionTogglePin" class="fas fa-map-pin"></button>
-                        <button id="captionMaxBtn" class="fas fa-expand"></button>
-                        <button id="captionMinBtn" class="fas fa-compress"></button>
+                        <button id="captionMaxBtn" class="far fa-window-maximize"></button>
+                        <button id="captionMinBtn" class="far fa-window-restore"></button>
                         <button id="captionTheme" class="fas fa-ghost"></button>
                         <div class="dropdown-custom">
                             <button
@@ -1487,7 +1497,7 @@
                                     <tr>
                                         <td class="w-80">
                                             <div class="title">
-                                                <i class="fas fa-expand"></i>
+                                                <i class="fas fa-expand icon-auto-framing"></i>
                                                 <label for="switchAutoFraming">Auto framing</label>
                                             </div>
                                             <p class="settings-field-hint">
@@ -1622,6 +1632,13 @@
                                     <p>Input device</p>
                                 </div>
                                 <select id="audioSource"></select>
+                                <div id="bluetoothHint" class="bluetooth-hint" role="status" hidden>
+                                    <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                                    <span
+                                        >Bluetooth mic: audio quality may be limited. Try the built-in or a wired
+                                        mic.</span
+                                    >
+                                </div>
                                 <div class="volume-container">
                                     <div class="volume-bar"></div>
                                     <div class="volume-bar"></div>
