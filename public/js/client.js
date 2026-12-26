@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.6.29
+ * @version 2.6.32
  *
  */
 
@@ -79,7 +79,7 @@ const className = {
     msgPrivate: 'fas fa-paper-plane',
     geoLocation: 'fas fa-location-dot',
     remoteControl: 'fas fa-computer-mouse',
-    shareFile: 'fas fa-upload',
+    shareFile: 'fas fa-upload share-file-btn',
     shareVideoAudio: 'fab fa-youtube',
     kickOut: 'fas fa-sign-out-alt',
     ban: 'fas fa-ban',
@@ -2287,6 +2287,7 @@ function applyPresenterStatus() {
     setPresenterBadge(myVideoPeerName, isPresenter);
     setPresenterBadge(getId('myScreenPeerName'), isPresenter);
     updateEditorLockUI();
+    updateFileSharingTools();
     roomPolls?.render(); // presenter can manage every poll
 
     if (isRulesActive) {
@@ -2401,7 +2402,7 @@ function handleButtonsRule() {
     displayElements([
         { element: msgerTogglePin, display: !isMobileDevice && buttons.chat.showTogglePinBtn },
         { element: msgerMaxBtn, display: !isMobileDevice && buttons.chat.showMaxBtn },
-        { element: msgerSaveBtn, display: buttons.chat.showSaveMessageBtn },
+        { element: msgerSaveBtn, display: canSaveChat() },
         { element: msgerMarkdownBtn, display: buttons.chat.showMarkDownBtn },
         { element: msgerShareFileBtn, display: buttons.chat.showFileShareBtn },
         { element: msgerVideoUrlBtn, display: buttons.chat.showShareVideoAudioBtn },
@@ -8884,6 +8885,14 @@ function genAvatarSvg(peerName, avatarImgSize) {
 }
 
 /**
+ * Label shown after my own name
+ * @returns {string} translated "(You)"
+ */
+function getSelfLabel() {
+    return window.i18n?.t('(You)', 'labels') || '(You)';
+}
+
+/**
  * Show my name followed by "(You)" on my own tile.
  * The label is kept apart from the name, so a long name is truncated without hiding it.
  * @param {HTMLElement} element my video or screen peer name
@@ -8895,7 +8904,7 @@ function setSelfPeerName(element) {
     name.textContent = myPeerName;
     const label = document.createElement('span');
     label.className = 'self-name-label';
-    label.textContent = ` ${window.i18n?.t('(You)', 'labels') || '(You)'}`;
+    label.textContent = ` ${getSelfLabel()}`;
     element.replaceChildren(name, label);
 }
 
@@ -10769,6 +10778,7 @@ function setChatRoomBtn() {
 
     // save chat messages to file
     msgerSaveBtn.addEventListener('click', (e) => {
+        if (roomModeration?.block('chat_cant_save')) return;
         if (chatMessages.length != 0) {
             return downloadChatMsgs();
         }
@@ -18702,7 +18712,7 @@ function appendMessage(from, img, side, msg, privateMsg, msgId = null, to = '', 
 
     const msgHTML = renderRoomTemplate('tpl-msger-chat-message', {
         text: {
-            senderName: getFrom,
+            senderName: getSide === 'right' ? `${getFrom} ${getSelfLabel()}` : getFrom,
             messageTime: time,
         },
         html: {
@@ -20364,6 +20374,14 @@ function hideChatEmojiPicker() {
 function setChatEmojiLocked(isLocked) {
     isChatEmojiLocked = isLocked;
     if (isChatEmojiVisible) setColor(msgerEmojiBtn, isLocked ? 'var(--state-on)' : 'var(--icon-lit, #FFFF00)');
+}
+
+/**
+ * Saving the chat is off for everyone from the server config, or for the participants from the moderation rules
+ * @returns {boolean}
+ */
+function canSaveChat() {
+    return buttons.chat.showSaveMessageBtn && !roomModeration?.isBlocked('chat_cant_save');
 }
 
 /**
@@ -22504,6 +22522,16 @@ function setupAiAccess() {
  */
 function handleModeration(data) {
     roomModeration?.update(data);
+    elemDisplay(msgerSaveBtn, canSaveChat(), 'inline');
+    updateFileSharingTools();
+}
+
+/**
+ * Hide the send file buttons when a presenter blocked file sharing.
+ * A class on the body covers also the video menus created later
+ */
+function updateFileSharingTools() {
+    document.body.classList.toggle('file-sharing-blocked', !!roomModeration?.isBlocked('files_cant_share'));
 }
 
 /**
@@ -25435,6 +25463,9 @@ function sendFileData(peer_id, broadcast) {
     fileReader.addEventListener('load', (e) => {
         if (!sendInProgress) return;
 
+        // The presenter blocked file sharing during the transfer
+        if (roomModeration?.isBlocked('files_cant_share')) return stopSendingFile();
+
         // peer to peer over DataChannels
         const data = {
             peer_id: peer_id,
@@ -25501,13 +25532,20 @@ function sendFSData(data) {
 function abortFileTransfer() {
     if (fileReader && fileReader.readyState === 1) {
         fileReader.abort();
-        elemDisplay(sendFileDiv, false);
-        sendInProgress = false;
-        sendToServer('fileAbort', {
-            room_id: roomId,
-            peer_name: myPeerName,
-        });
+        stopSendingFile();
     }
+}
+
+/**
+ * Close the outgoing file transfer and tell the receivers
+ */
+function stopSendingFile() {
+    elemDisplay(sendFileDiv, false);
+    sendInProgress = false;
+    sendToServer('fileAbort', {
+        room_id: roomId,
+        peer_name: myPeerName,
+    });
 }
 
 /**
@@ -25556,7 +25594,7 @@ function hideFileTransfer() {
  * @param {boolean} broadcast send to all (default false)
  */
 async function selectFileToShare(peer_id, broadcast = false, peerName = '') {
-    if (roomModeration?.block('media_cant_sharing')) return;
+    if (roomModeration?.block('files_cant_share')) return;
 
     playSound('newMessage');
 
@@ -25579,7 +25617,7 @@ async function selectFileToShare(peer_id, broadcast = false, peerName = '') {
  * @returns
  */
 function sendFileInformations(file, peer_id, broadcast = false, peerName = '') {
-    if (roomModeration?.block('media_cant_sharing')) return;
+    if (roomModeration?.block('files_cant_share')) return;
 
     fileToSend = file;
     // check if valid

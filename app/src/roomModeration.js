@@ -15,6 +15,8 @@ const RULES = [
     'screen_cant_share',
     'chat_cant_publicly',
     'chat_cant_privately',
+    'chat_cant_save',
+    'files_cant_share',
     'media_cant_sharing',
     'polls_cant_create',
 ];
