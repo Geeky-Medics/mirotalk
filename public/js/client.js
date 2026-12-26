@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.6.32
+ * @version 2.6.33
  *
  */
 
@@ -2287,6 +2287,7 @@ function applyPresenterStatus() {
     setPresenterBadge(myVideoPeerName, isPresenter);
     setPresenterBadge(getId('myScreenPeerName'), isPresenter);
     updateEditorLockUI();
+    updateEditorSaveTools();
     updateFileSharingTools();
     roomPolls?.render(); // presenter can manage every poll
 
@@ -12035,6 +12036,8 @@ function setEditorBtn() {
     editorCopyBtn.addEventListener('click', copyEditorText);
     editorSaveBtn.addEventListener('click', saveEditorContent);
     editorClearBtn.addEventListener('click', confirmClearEditor);
+    // Capture phase, to run before Quill's own clipboard handlers
+    ['copy', 'cut', 'dragstart'].forEach((type) => document.addEventListener(type, handleEditorCopyEvent, true));
 
     updateEditorLockUI();
 }
@@ -12189,9 +12192,39 @@ function updateEditorLockUI() {
 }
 
 /**
+ * Hide the copy and save buttons when a presenter blocked them for the participants
+ */
+function updateEditorSaveTools() {
+    const canSave = !roomModeration?.isBlocked('editor_cant_save');
+    elemDisplay(editorCopyBtn, canSave, 'inline-flex');
+    elemDisplay(editorSaveBtn, canSave, 'inline-flex');
+}
+
+/**
+ * Block copying the editor text from the keyboard, the context menu and by dragging it.
+ * A page-wide selection can include the editor from outside of it
+ * @param {Event} e copy, cut or dragstart
+ */
+function handleEditorCopyEvent(e) {
+    if (!editorIsOpen || !roomModeration?.isBlocked('editor_cant_save')) return;
+    const { root } = roomEditor.quill;
+    // Dragged text has a text node as target: anything else (files, panels) ignores the selection
+    const usesSelection = e.type !== 'dragstart' || e.target.nodeType === e.target.TEXT_NODE;
+    const selection = window.getSelection();
+    const isInEditor =
+        root.contains(e.target) ||
+        (usesSelection && selection?.rangeCount > 0 && selection.getRangeAt(0).intersectsNode(root));
+    if (!isInEditor) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    roomModeration.block('editor_cant_save');
+}
+
+/**
  * Copy the editor plain text to clipboard
  */
 async function copyEditorText() {
+    if (roomModeration?.block('editor_cant_save')) return;
     const text = roomEditor.getText().trim();
     if (!text) return userLog('info', 'The editor is empty');
     (await copyTextToClipboard(text))
@@ -12203,6 +12236,7 @@ async function copyEditorText() {
  * Save the editor content as HTML file
  */
 function saveEditorContent() {
+    if (roomModeration?.block('editor_cant_save')) return;
     if (roomEditor.isEmpty()) return userLog('info', 'The editor is empty');
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>MiroTalk Editor</title></head><body>${roomEditor.getHTML()}</body></html>`;
     saveBlobToFile(new Blob([html], { type: 'text/html' }), `Editor-${getDataTimeString()}.html`);
@@ -22524,6 +22558,7 @@ function handleModeration(data) {
     roomModeration?.update(data);
     elemDisplay(msgerSaveBtn, canSaveChat(), 'inline');
     updateFileSharingTools();
+    updateEditorSaveTools();
 }
 
 /**

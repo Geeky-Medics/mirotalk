@@ -19,6 +19,7 @@ const RULES = [
     'files_cant_share',
     'media_cant_sharing',
     'polls_cant_create',
+    'editor_cant_save',
 ];
 
 const rooms = new Map(); // room_id -> Set(active rules)
