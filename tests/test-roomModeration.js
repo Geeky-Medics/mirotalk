@@ -208,6 +208,7 @@ describe('room moderation', () => {
                 msgerSaveBtn: saveBtn,
                 elemDisplay: (el, isShown, mode) => (el.style.display = isShown ? mode : 'none'),
                 updateFileSharingTools() {},
+                updateEditorSaveTools() {},
             });
             vm.runInContext(`${extract('canSaveChat')}\n${extract('handleModeration')}`, context);
             const isShownWith = (status) => {
@@ -233,6 +234,7 @@ describe('room moderation', () => {
                 msgerSaveBtn: {},
                 canSaveChat: () => true,
                 elemDisplay() {},
+                updateEditorSaveTools() {},
                 sendFileInfo: {},
                 sendFileDiv: {},
                 sendProgress: {},
@@ -270,6 +272,81 @@ describe('room moderation', () => {
             isPresenter = true;
             context.updateFileSharingTools();
             assert.equal(isBlocked(), false);
+        });
+
+        it('blocks saving and copying the shared editor for the participants only', async () => {
+            const { window } = dom;
+            const { document } = window;
+            const root = document.createElement('div');
+            root.innerHTML = '<p>shared text</p>';
+            const chat = document.createElement('p');
+            chat.textContent = 'chat';
+            document.body.append(chat, root);
+            const copied = [];
+            const saved = [];
+            const editorCopyBtn = document.getElementById('editorCopyBtn');
+            const editorSaveBtn = document.getElementById('editorSaveBtn');
+            const context = vm.createContext({
+                window,
+                roomModeration: moderation,
+                roomEditor: {
+                    quill: { root },
+                    getText: () => 'shared text',
+                    getHTML: () => '<p>shared text</p>',
+                    isEmpty: () => false,
+                },
+                editorIsOpen: true,
+                editorCopyBtn,
+                editorSaveBtn,
+                msgerSaveBtn: {},
+                Blob,
+                canSaveChat: () => true,
+                elemDisplay: (el, isShown, mode) => el.style && (el.style.display = isShown ? mode : 'none'),
+                updateFileSharingTools() {},
+                getDataTimeString: () => '',
+                saveBlobToFile: (blob, name) => saved.push(name),
+                copyTextToClipboard: async (text) => copied.push(text),
+                msgPopup() {},
+                userLog() {},
+            });
+            const names = [
+                'handleModeration',
+                'updateEditorSaveTools',
+                'handleEditorCopyEvent',
+                'copyEditorText',
+                'saveEditorContent',
+            ];
+            vm.runInContext(names.map(extract).join('\n'), context);
+            const isHidden = () => [editorCopyBtn, editorSaveBtn].every((btn) => btn.style.display === 'none');
+            const isPrevented = (type, target) => {
+                const event = new window.Event(type, { bubbles: true, cancelable: true });
+                document.addEventListener(type, context.handleEditorCopyEvent, true);
+                target.dispatchEvent(event);
+                document.removeEventListener(type, context.handleEditorCopyEvent, true);
+                return event.defaultPrevented;
+            };
+
+            context.handleModeration({ rules: { editor_cant_save: true } });
+            await context.copyEditorText();
+            context.saveEditorContent();
+            assert.equal(isHidden(), true);
+            assert.deepEqual([copied.length, saved.length, notices.length], [0, 0, 1]);
+            for (const type of ['copy', 'cut', 'dragstart']) assert.equal(isPrevented(type, root.firstChild), true);
+
+            // Outside of the editor only a selection that includes it is blocked
+            window.getSelection().selectAllChildren(chat);
+            assert.equal(isPrevented('copy', chat), false);
+            window.getSelection().selectAllChildren(document.body);
+            assert.equal(isPrevented('copy', chat), true);
+            assert.equal(isPrevented('dragstart', chat), false);
+
+            isPresenter = true;
+            context.updateEditorSaveTools();
+            await context.copyEditorText();
+            context.saveEditorContent();
+            assert.equal(isHidden(), false);
+            assert.equal(isPrevented('copy', root.firstChild), false);
+            assert.deepEqual([copied.length, saved.length], [1, 1]);
         });
 
         it('drops the chat messages of restricted peers on the receiver', () => {
