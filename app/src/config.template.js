@@ -2,7 +2,7 @@
 
 /**
  * ==============================================
- * MiroTalk P2P v.2.6.37 - Configuration File
+ * MiroTalk P2P v.2.6.51 - Configuration File
  * ==============================================
  *
  * This file is the central configuration source.
@@ -302,6 +302,34 @@ module.exports = {
     // Presenters can turn it on/off per room. Presenters and authenticated users never wait.
     lobby: {
         enabled: getEnvBoolean(process.env.LOBBY_ENABLED),
+    },
+
+    // ==========================================
+    // Feature Policy
+    // ==========================================
+    // What participants can use in every room, over the choices of the presenters in Settings > Moderation.
+    //
+    // - host       : The presenters decide in the room (default)
+    // - on         : Participants can always use it, presenters can't change it
+    // - presenters : Only presenters can use it
+    // - off        : Nobody can use it, presenters included
+    featurePolicy: {
+        screen: process.env.POLICY_SCREEN_SHARING,
+        chat: process.env.POLICY_CHAT,
+        files: process.env.POLICY_FILE_SHARING,
+        media: process.env.POLICY_MEDIA_SHARING,
+        polls: process.env.POLICY_POLLS,
+        whiteboard: process.env.POLICY_WHITEBOARD,
+        editor: process.env.POLICY_EDITOR,
+        snapshot: process.env.POLICY_SNAPSHOT,
+        reactions: process.env.POLICY_REACTIONS,
+        raiseHand: process.env.POLICY_RAISE_HAND,
+        transcription: process.env.POLICY_TRANSCRIPTION,
+        recording: process.env.POLICY_RECORDING,
+        chatSave: process.env.POLICY_CHAT_SAVE,
+        editorSave: process.env.POLICY_EDITOR_SAVE,
+        whiteboardSave: process.env.POLICY_WHITEBOARD_SAVE,
+        aiChat: process.env.POLICY_AI_CHAT,
     },
 
     // ==========================================

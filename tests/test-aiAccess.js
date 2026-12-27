@@ -86,6 +86,15 @@ describe('AI access', () => {
             assert.equal(access.getDenial('other', 'chatGPT', guest), null);
         });
 
+        it('takes the saved mode of a presenter only until the room has its own', () => {
+            const access = new AiAccess();
+            assert.equal(access.setMode('r', 'chatGPT', 'nobody', true), true);
+            assert.equal(access.setMode('r', 'chatGPT', 'everyone', true), false);
+            access.copy('r', 'breakout');
+            assert.equal(access.setMode('breakout', 'chatGPT', 'everyone', true), false);
+            assert.equal(access.setMode('r', 'chatGPT', 'presenters'), true);
+        });
+
         it('never lets a presenter extend the server allowlist', () => {
             const access = new AiAccess({ chatGPT: ['alice'] });
             const guestPresenter = { ...guest, isPresenter: true };
@@ -169,6 +178,7 @@ describe('AI access', () => {
         let sent;
         let notices;
         let changes;
+        let saved;
 
         beforeEach(() => {
             dom = new JSDOM(read('public/views/client.html'));
@@ -182,12 +192,25 @@ describe('AI access', () => {
             access = new context.Access({
                 providers: { chatGPT: { name: 'ChatGPT', select, hint } },
                 send: (data) => sent.push({ ...data }),
+                saved: { chatGPT: 'presenters' },
+                save: (choices) => (saved = { ...choices }),
                 onChange: () => changes++,
                 notify: (type, text) => notices.push([type, text]),
             });
         });
 
         afterEach(() => dom.window.close());
+
+        it('sends my saved choice on join, only where I can manage it', () => {
+            const join = (canManage) => {
+                access.update({ access: { chatGPT: { mode: 'everyone', canUse: true, canManage } }, silent: true });
+                access.restore();
+            };
+            join(false);
+            assert.deepEqual(sent, []);
+            join(true);
+            assert.deepEqual(sent, [{ provider: 'chatGPT', mode: 'presenters', initial: true }]);
+        });
 
         it('offers the server modes, locked for who can not manage them', () => {
             const options = Array.from(select.options, ({ value }) => value);
@@ -199,6 +222,7 @@ describe('AI access', () => {
             select.value = 'nobody';
             select.dispatchEvent(new dom.window.Event('change'));
             assert.deepEqual(sent, [{ provider: 'chatGPT', mode: 'nobody' }]);
+            assert.deepEqual(saved, { chatGPT: 'nobody' });
 
             access.update({
                 access: { chatGPT: { mode: 'presenters', canUse: true, canManage: false } },
@@ -230,6 +254,86 @@ describe('AI access', () => {
             assert.equal(access.getPeerAction('chatGPT', 'guest', false), null);
             access.update({ access: { chatGPT: { ...people, mode: 'everyone' } } });
             assert.equal(access.getPeerAction('chatGPT', 'carl', false), null);
+        });
+
+        it('offers the same choice in the menu of the private conversation, kept in sync', () => {
+            const { document } = dom.window;
+            const client = read('public/js/client.js');
+            const extract = (name) => {
+                const start = client.indexOf(`function ${name}(`);
+                assert.ok(start > -1, `${name} must exist in client.js`);
+                return client.slice(start, client.indexOf('\n}\n', start) + 3);
+            };
+            const item = document.getElementById('msgerAiActions');
+            const context = vm.createContext({
+                aiAccess: access,
+                allPeers: { bob: {}, carl: {}, host: { peer_presenter: true } },
+                activeConversation: { type: 'public', peerId: '' },
+                buttons: { chat: { showChatGPTBtn: true }, remote: {} },
+                isPresenter: true,
+                isBanEnabled: false,
+                remoteControl: null,
+                setPresenterBadge: () => {},
+                closeMsgerDropdownMenus: () => {},
+                getId: (id) => document.getElementById(id),
+                msgerAiActions: item,
+                msgerAllowChatGPTBtn: document.getElementById('msgerAllowChatGPTBtn'),
+                msgerRemoveChatGPTBtn: document.getElementById('msgerRemoveChatGPTBtn'),
+            });
+            const names = [
+                'elemDisplay',
+                'getPeerChatGPTAction',
+                'updateMsgerAiActions',
+                'setMsgerPeerAiAccess',
+                'updatePeerPresenterActions',
+            ];
+            vm.runInContext(names.map(extract).join('\n'), context);
+
+            const visible = () => {
+                if (item.classList.contains('hidden')) return [];
+                const shown = [...item.querySelectorAll('button')].filter((button) => button.style.display !== 'none');
+                return shown.map((button) => button.textContent.trim());
+            };
+            const open = (type, peerId = '') => {
+                context.activeConversation = { type, peerId };
+                context.updateMsgerAiActions();
+                return visible();
+            };
+            const people = { canUse: true, canManage: true, eligible: ['bob', 'carl', 'host'] };
+            access.update({ access: { chatGPT: { ...people, mode: 'selected', selected: ['bob'] } } });
+
+            assert.deepEqual(open('public'), []);
+            assert.deepEqual(open('private', 'ChatGPT'), []);
+            assert.deepEqual(open('private', 'host'), []);
+            assert.deepEqual(open('private', 'bob'), ['Remove ChatGPT access']);
+            assert.deepEqual(open('private', 'carl'), ['Allow ChatGPT']);
+
+            context.setMsgerPeerAiAccess('chatGPT', true);
+            assert.deepEqual(sent, [{ provider: 'chatGPT', peer_id: 'carl', allowed: true }]);
+            access.update({ access: { chatGPT: { ...people, mode: 'selected', selected: ['bob', 'carl'] } } });
+            context.updatePeerPresenterActions('carl');
+            assert.deepEqual(visible(), ['Remove ChatGPT access']);
+
+            context.allPeers.carl.peer_presenter = true;
+            context.updatePeerPresenterActions('carl');
+            assert.deepEqual(visible(), []);
+
+            access.update({ access: { chatGPT: { ...people, mode: 'everyone', selected: [] } } });
+            assert.deepEqual(open('private', 'bob'), []);
+        });
+
+        it('marks who has access only in the selected people mode, for who can manage it', () => {
+            const people = { canUse: true, canManage: true, eligible: ['bob', 'carl'], selected: ['bob'] };
+            const hasBadge = (id, isPresenter = false) => access.hasPeerBadge('chatGPT', id, isPresenter);
+            access.update({ access: { chatGPT: { ...people, mode: 'selected' } } });
+            assert.equal(hasBadge('bob'), true);
+            assert.equal(hasBadge('carl'), false);
+            assert.equal(hasBadge('carl', true), true);
+            assert.equal(hasBadge('denied-by-server', true), false);
+            access.update({ access: { chatGPT: { ...people, mode: 'everyone' } } });
+            assert.equal(hasBadge('bob'), false);
+            access.update({ access: { chatGPT: { mode: 'selected', canUse: true, canManage: false } } });
+            assert.equal(hasBadge('bob'), false);
         });
     });
 

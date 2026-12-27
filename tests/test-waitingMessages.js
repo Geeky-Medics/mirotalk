@@ -25,6 +25,7 @@ const FUNCTIONS = [
     'createChatDataChannel',
     'sendChatMessage',
     'getChatModerationRule',
+    'isPeerChatBlocked',
     'hasOpenChatDataChannel',
     'showWaitingMessage',
     'updateWaitingMessageStatus',
@@ -46,6 +47,10 @@ const FUNCTIONS = [
     'appendMessage',
     'removeChatMessageElement',
     'isOwnSharedChatMessage',
+    'canDeleteSharedChatMessage',
+    'isChatMessageOnlyMine',
+    'canDeleteChatMessage',
+    'updateChatDeleteButtons',
     'applyChatMessageEdit',
     'markChatMessageEdited',
     'emitMsg',
@@ -70,13 +75,14 @@ function createClient(id, name, storage = {}, tab = {}, { callId = 'call-1', isR
         const speechInMessages = false, isChatRoomVisible = true, isChatTranslating = false;
         const className = {}, images = {}, unreadMessages = { public: 0, private: {} };
         const rightChatAvatar = '', leftChatAvatar = '', myPeerAvatar = '';
-        const roomModeration = null, roomEditor = null, videoVisibility = null, screenReaderAccessibility = { announceMessage() {} };
+        const roomModeration = null, dataChannelRules = {}, roomEditor = null, videoVisibility = null, screenReaderAccessibility = { announceMessage() {} };
         const hljs = { highlightAll() {} };
         let myPeerId = '${id}', myPeerName = '${name}';
         let chatMessagesId = 0, chatMessages = [], chatMessageRaw = new Map(), isChatPasteTxt = false;
         let waitingMessages = null, chatHistory = null, isRestoringChat = false, chatDataChannels = {}, peerConnections = {}, allPeers = {};
         let activeConversation = { type: 'public', peerName: '', peerId: '' };
         const getId = (elId) => document.getElementById(elId);
+        const isPresenter = false;
         const msgerChat = getId('msgerChat'), msgerInput = getId('input');
         const filterXSS = (s) => String(s === false ? '' : s ?? '');
         const streamMessage = (el, s) => (el.innerHTML = 'streaming ' + s);

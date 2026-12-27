@@ -2530,6 +2530,23 @@ body {
     margin-right: 6px;
 }
 
+.msger-chat-item-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.msger-chat-ai-badge {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(34, 197, 94, 0.2);
+    color: #4ade80;
+    font-size: 10px;
+    font-weight: 600;
+}
+
 .msger-chat-item-copy small {
     display: block;
     font-size: 0.8rem;
@@ -5018,6 +5035,27 @@ button {
 #mySettings select.ai-access-select:disabled {
     cursor: not-allowed;
     opacity: 0.55;
+}
+
+#mySettings .guest-permissions-intro {
+    display: block;
+    margin: 0 0 8px;
+    padding: 0 4px;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    opacity: 0.7;
+}
+
+.policy-locked :is(input.toggle, .settings-option-copy > :not(.policy-hint), .title > i) {
+    opacity: 0.55;
+}
+
+.policy-locked input.toggle {
+    cursor: not-allowed;
+}
+
+.settings-option-copy .policy-hint {
+    font-weight: 600;
 }
 
 #mySettings select:hover {
@@ -8692,6 +8730,47 @@ hr {
         li:has(> [id$='_pSelectFile'])
     ) {
     display: none !important;
+}
+
+/* Moderation: what I can't use in this room */
+.guest-no-screen :is(#screenShareBtn, #screenShareMenuBtn, #initScreenShareBtn),
+.guest-no-chat
+    :is(
+        #chatRoomBtn,
+        .msger-main,
+        .msger-sidebar-section:has(#msgerRoomChatItem),
+        #chatgpt_pMsgDiv,
+        .msger-private-chat-entry .msger-chat-item-copy > small,
+        .navbar-dropdown-item:has(> [id$='_privateMsg'])
+    ),
+.guest-no-media
+    :is(
+        #shareMediaBtn,
+        #msgerVideoUrlBtn,
+        #tabVideoShareBtn,
+        .navbar-dropdown-item:has(> .fa-youtube),
+        li:has(> [id$='_pSendVideoUrl'])
+    ),
+.guest-no-polls #pollBtn,
+.guest-no-whiteboard #whiteboardBtn,
+.guest-no-editor #editorBtn,
+.guest-no-snapshot :is(#snapshotRoomBtn, .navbar-dropdown-item:has(> .fa-camera-retro)),
+.guest-no-recording :is(#recordStreamBtn, #tabRecordingBtn),
+.guest-no-reactions :is(#roomEmojiPickerBtn, #myHandRoomReactionsBtn),
+.guest-no-hand :is(#myHandSplit, .device-menu-toggle-btn:has(> .gesture-hand-raise-switch)),
+.guest-no-transcription #captionBtn {
+    display: none !important;
+}
+
+/* Only the participants list is left in the chat panel */
+.guest-no-chat .msger-layout {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.guest-no-chat .msger-draggable.msger-pinned .msger-sidebar {
+    display: flex;
+    inset: 0;
+    z-index: 16;
 }
 
 .show {
