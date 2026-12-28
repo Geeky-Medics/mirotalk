@@ -28,7 +28,6 @@ dependencies: {
     js-yaml                 : https://www.npmjs.com/package/js-yaml
     nodemailer              : https://www.npmjs.com/package/nodemailer
     openai                  : https://www.npmjs.com/package/openai
-    qs                      : https://www.npmjs.com/package/qs
     socket.io               : https://www.npmjs.com/package/socket.io
     swagger-ui-express      : https://www.npmjs.com/package/swagger-ui-express
     uuid                    : https://www.npmjs.com/package/uuid
@@ -42,7 +41,7 @@ dependencies: {
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.6.51
+ * @version 2.6.61
  *
  */
 
@@ -57,6 +56,7 @@ const compression = require('compression');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const net = require('net');
 const path = require('path');
 const axios = require('axios');
 const jwt = require('jsonwebtoken');
@@ -68,6 +68,7 @@ const { getJwtKeys } = require('./jwtSecret');
 const { encryptPayload, decryptPayload } = require('./tokenPayload');
 const MattermostController = require('./mattermost');
 const Validate = require('./validate');
+const PeerSession = require('./peerSession');
 const RoomPassword = require('./roomPassword');
 const RoomTimeLimit = require('./roomTimeLimit');
 const RoomPolls = require('./roomPolls');
@@ -76,6 +77,7 @@ const RoomBreakouts = require('./roomBreakouts');
 const RoomLobby = require('./roomLobby');
 const RoomModeration = require('./roomModeration');
 const { FeaturePolicy } = require('./featurePolicy');
+const { resolveGeoLocationMode, getCountry, GeoLocationRequests } = require('./geoLocation');
 const { parseGuestPermissions } = require('./guestPermissions');
 const Ai = require('./aiAccess');
 const RoomFollowMe = require('./roomFollowMe');
@@ -169,6 +171,21 @@ const io = new Server({
         callback('Access denied from this IP address.', false);
     },
 }).listen(server);
+
+// Keep the same peer id (socket.id) when a client reconnects, so the peers recognize it and keep their peer connection
+io.use((socket, next) => {
+    const peer_id = PeerSession.getPeerId(socket.handshake.auth);
+    if (peer_id) {
+        const previousSocket = sockets[peer_id];
+        if (previousSocket) {
+            // The client is back before its old connection timed out
+            previousSocket.replaced = true;
+            previousSocket.disconnect(true);
+        }
+        socket.id = peer_id;
+    }
+    next();
+});
 
 // console.log(io);
 
@@ -445,6 +462,10 @@ const testStunTurn = host + '/icetest';
 // IP Lookup
 const IPLookupEnabled = config.ipLookup.enabled;
 
+// Location shared by the participants when a presenter asks for it
+const geoLocationMode = resolveGeoLocationMode(config.geoLocation?.mode);
+const geoLocationRequests = new GeoLocationRequests();
+
 // Survey URL
 const surveyEnabled = config.survey.enabled;
 const surveyURL = config.survey.url;
@@ -461,7 +482,6 @@ const sentryTracesSampleRate = config.sentry.tracesSampleRate;
 
 // Slack API
 const nodeCrypto = require('crypto');
-const qS = require('qs');
 const slackEnabled = config.slack.enabled;
 const slackSigningSecret = config.slack.signingSecret;
 
@@ -824,7 +844,15 @@ app.use('/mattermost', express.static(dir.public, staticOptions));
 
 app.use(cors(corsOptions)); // Enable CORS with options
 app.use(express.json()); // Parse JSON bodies
-app.use(express.urlencoded({ extended: false })); // Parse URL-encoded bodies
+app.use(
+    express.urlencoded({
+        extended: false,
+        // Keep the exact bytes received, needed to verify the Slack request signature
+        verify: (req, res, buf) => {
+            req.rawBody = buf;
+        },
+    })
+); // Parse URL-encoded bodies
 app.use(apiBasePath + '/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument)); // api docs
 
 app.use((req, res, next) => {
@@ -1545,16 +1573,23 @@ app.post('/slack', (req, res) => {
     if (!slackSigningSecret) return res.end('`Slack Signing Secret is empty!`');
 
     const slackSignature = req.headers['x-slack-signature'];
-    const requestBody = qS.stringify(req.body, { format: 'RFC1738' });
     const timeStamp = req.headers['x-slack-request-timestamp'];
     const time = Math.floor(new Date().getTime() / 1000);
 
     // The request timestamp is more than five minutes from local time. It could be a replay attack, so let's ignore it.
     if (Math.abs(time - timeStamp) > 300) return res.end('`Wrong timestamp` - Ignore this request.');
 
+    // Slack always sends URL-encoded bodies, anything else has no raw body to verify
+    if (!req.rawBody) return res.end('`Wrong signature` - Verification failed!');
+
     // Get Signature to compare it later
-    const sigBaseString = 'v0:' + timeStamp + ':' + requestBody;
-    const mySignature = 'v0=' + nodeCrypto.createHmac('sha256', slackSigningSecret).update(sigBaseString).digest('hex');
+    const mySignature =
+        'v0=' +
+        nodeCrypto
+            .createHmac('sha256', slackSigningSecret)
+            .update('v0:' + timeStamp + ':')
+            .update(req.rawBody)
+            .digest('hex');
 
     // Valid Signature return a meetingURL
     if (slackSignature && safeCompareSecret(slackSignature, mySignature)) {
@@ -1783,13 +1818,14 @@ io.sockets.on('connect', async (socket) => {
         removeIP(socket);
         chatTranslationLimiter?.remove(socket.id);
         aiUsageLimiter.removePeer(socket.id);
+        geoLocationRequests.removePeer(socket.id);
         const lobbyRoom = RoomLobby.removePeer(socket.id);
         if (lobbyRoom) notifyLobbyPresenters(lobbyRoom);
         for (let channel in socket.channels) {
             await removePeerFrom(channel, socket, reason);
         }
         log.debug('[' + socket.id + '] disconnected', { reason: reason });
-        delete sockets[socket.id];
+        if (sockets[socket.id] === socket) delete sockets[socket.id];
     });
 
     /**
@@ -2112,8 +2148,11 @@ io.sockets.on('connect', async (socket) => {
         const lobbyOidcUser = lobbyAdmitted && socket.lobbyOidcUser?.channel === channel && socket.lobbyOidcUser.user;
         const oidcUser = getOidcTokenUser(oidc_user_token, channel) || lobbyOidcUser || null;
 
+        // Already in the room before losing the connection: the room access is not checked again
+        const isReturning = PeerSession.isReturningMember(channel, socket.id);
+
         // room locked by the participants can't join (peers moved by a breakout ticket were already in)
-        if (peers[channel]['lock'] === true && !breakoutTicket) {
+        if (peers[channel]['lock'] === true && !breakoutTicket && !isReturning) {
             if (RoomPassword.isBlocked(peer_ip, channel)) {
                 log.warn('[' + socket.id + '] [Warning] Room password attempts blocked', { ip: peer_ip, channel });
                 return socket.emit('roomIsLocked');
@@ -2138,13 +2177,14 @@ io.sockets.on('connect', async (socket) => {
 
         // Recover presenter status only from a disconnected socket. A live
         // presenter must never lose the role to another connection.
+        // The same peer id proves it is the same page, whose name can have changed while it was offline.
         for (const [existingPeerID, existingPresenter] of Object.entries(presenters[channel])) {
+            const isSamePeer = existingPeerID === socket.id;
             if (
-                existingPeerID !== socket.id &&
-                !sockets[existingPeerID]?.connected &&
+                (isSamePeer || !sockets[existingPeerID]?.connected) &&
                 existingPresenter &&
                 existingPresenter.is_presenter === true &&
-                existingPresenter.peer_name === peer_name &&
+                (isSamePeer || existingPresenter.peer_name === peer_name) &&
                 existingPresenter.peer_uuid === peer_uuid
             ) {
                 delete presenters[channel][existingPeerID];
@@ -2181,7 +2221,7 @@ io.sockets.on('connect', async (socket) => {
         const isPresenter = peer_token ? is_presenter : isPeerPresenter(channel, socket.id, peer_name, peer_uuid);
 
         // Room locked by the host for new participants, only presenters (or peers they admitted from the lobby) can still join
-        if (peers[channel]['joinLock'] === true && !isPresenter && !breakoutTicket && !lobbyAdmitted) {
+        if (peers[channel]['joinLock'] === true && !isPresenter && !breakoutTicket && !lobbyAdmitted && !isReturning) {
             log.debug('[' + socket.id + '] [Warning] Room Is Locked for new participants', channel);
             delete presenters[channel][socket.id];
             return socket.emit('roomIsJoinLocked');
@@ -2193,6 +2233,7 @@ io.sockets.on('connect', async (socket) => {
             !isPresenter &&
             !breakoutTicket &&
             !lobbyAdmitted &&
+            !isReturning &&
             !authenticatedUsername &&
             !verifiedPeerName
         ) {
@@ -2285,6 +2326,7 @@ io.sockets.on('connect', async (socket) => {
             moderation_policy: featurePolicy.rules,
             ai_access: getAiAccessState(channel, socket.id),
             follow_me: RoomFollowMe.get(channel),
+            geo_location_mode: geoLocationMode,
             remote_control: { enabled: remoteControl.enabled, download_url: remoteControl.downloadUrl },
             ban: banEnabled,
             survey: {
@@ -3310,6 +3352,20 @@ io.sockets.on('connect', async (socket) => {
             const isPresenter = isPeerPresenter(room_id, socket.id, peer_name, peer_uuid);
             // if not presenter do nothing
             if (!isPresenter) return;
+        }
+
+        if (geoLocationMode === 'country' && ['geoLocation', 'geoLocationOK', 'geoLocationKO'].includes(action)) {
+            if (send_to_all || !isPeerInRoom(room_id, to_peer_id)) return;
+            if (action === 'geoLocation') {
+                geoLocationRequests.add(room_id, socket.id, to_peer_id);
+            } else {
+                const isRequested = geoLocationRequests.take(room_id, to_peer_id, socket.id);
+                if (action === 'geoLocationOK') {
+                    if (!isRequested) return;
+                    // Never relay a position sent by the client: only the country, null when unknown
+                    data.geoLocation = await getPeerCountry(getSocketIP(socket));
+                }
+            }
         }
 
         if (send_to_all) {
@@ -4445,6 +4501,7 @@ io.sockets.on('connect', async (socket) => {
         if (!(channel in socket.channels)) {
             return log.debug('[' + socket.id + '] [Warning] not in ', channel);
         }
+        const connectionLost = PeerSession.isConnectionLost(socket, reason);
         try {
             // Handle WebHook
             if (webhook.enabled) {
@@ -4491,7 +4548,11 @@ io.sockets.on('connect', async (socket) => {
             delete channels[channel][socket.id];
             delete peers[channel][socket.id]; // delete peer data from the room
 
+            if (connectionLost) PeerSession.rememberLostMember(channel, socket.id);
+            else PeerSession.forgetMember(channel, socket.id);
+
             if (getPeerCount(channel) === 0) {
+                PeerSession.clear(channel);
                 // A main room emptied by its breakout rooms keeps its state for the returning peers
                 const keepMainRoomState = !!RoomBreakouts.get(channel);
                 if (keepMainRoomState) RoomBreakouts.saveMainState(channel, getRoomMeta(peers[channel]));
@@ -4527,8 +4588,10 @@ io.sockets.on('connect', async (socket) => {
         log.debug('[removePeerFrom] - connected peers grp by roomId', peers);
 
         for (let id in channels[channel]) {
-            await channels[channel][id].emit('removePeer', { peer_id: socket.id });
-            socket.emit('removePeer', { peer_id: id });
+            // connection_lost: the peers keep the media flowing while it reconnects
+            await channels[channel][id].emit('removePeer', { peer_id: socket.id, connection_lost: connectionLost });
+            // On server shutdown it still reaches the peer: the transports are closed after the sockets
+            socket.emit('removePeer', { peer_id: id, connection_lost: connectionLost });
             log.debug('[' + socket.id + '] emit removePeer [' + id + ']');
         }
 
@@ -5257,15 +5320,27 @@ function isValidHttpURL(input) {
  * https://www.geojs.io/docs/v1/endpoints/geo/
  *
  * @param {string} ip
+ * @param {object} options axios request options
  * @returns json
  */
-async function getPeerGeoLocation(ip) {
+async function getPeerGeoLocation(ip, options = {}) {
     const endpoint = `https://get.geojs.io/v1/ip/geo/${ip}.json`;
     log.debug('Get peer geo', { ip: ip, endpoint: endpoint });
     return axios
-        .get(endpoint)
+        .get(endpoint, options)
         .then((response) => response.data)
         .catch((error) => log.error(error));
+}
+
+/**
+ * Get only the country of a peer from its IP
+ * @param {string} peer_ip
+ * @returns {Promise<{country_code: string, country_name: string}|null>} null when unknown
+ */
+async function getPeerCountry(peer_ip) {
+    const ip = String(peer_ip || '').replace(/^::ffff:/i, '');
+    if (!net.isIP(ip) || Validate.isPrivateOrLoopbackHost(ip)) return null;
+    return getCountry(await getPeerGeoLocation(ip, { timeout: 5000 }));
 }
 
 /**
@@ -5302,6 +5377,8 @@ function scheduleForcedDisconnect(room_id, peer_ids, sender_id) {
     for (const peer_id of peer_ids) {
         if (peer_id === sender_id || !isPeerInRoom(room_id, peer_id)) continue;
         const targetSocket = sockets[peer_id];
+        // Dropping the connection is not a way to stay in the call
+        if (targetSocket) targetSocket.forcedExit = true;
         const timer = setTimeout(() => {
             if (!targetSocket || !isPeerInRoom(room_id, peer_id) || sockets[peer_id] !== targetSocket) return;
             log.debug('Peer did not leave after kick out, closing its socket', { peer_id, room_id });
@@ -5685,12 +5762,10 @@ async function gracefulShutdown(signal) {
 
     try {
         // 1. Notify all connected clients the server is restarting,
-        // then give the message time to flush before tearing anything down
+        // then give the message time to flush before tearing anything down.
+        // The client shows its own branded and translated text (an optional { message } overrides it)
         log.debug('Notifying clients about server shutdown...');
-        io.emit('serverShutdown', {
-            message:
-                'MiroTalk is updating. You may be briefly disconnected while the server restarts. Please reconnect in a moment.',
-        });
+        io.emit('serverShutdown');
         await new Promise((resolve) => setTimeout(resolve, SHUTDOWN_NOTIFY_DELAY_MS));
 
         // 2. Cleanup HTML injector
