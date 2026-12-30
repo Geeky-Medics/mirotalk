@@ -788,7 +788,7 @@ function clickVoiceTarget(el) {
  * @param {HTMLElement} tabButton
  */
 function openVoiceSettingsTab(tabButton) {
-    if (!tabButton || tabButton.style.display === 'none') return;
+    if (!tabButton || tabButton.hidden || tabButton.style.display === 'none') return;
     if (!isMySettingsVisible) clickVoiceTarget(mySettingsBtn);
     if (isMySettingsVisible) tabButton.click();
 }
@@ -866,8 +866,8 @@ const voiceCommandActions = {
     settingsAudio: () => openVoiceSettingsTab(tabAudioBtn),
     settingsVideo: () => openVoiceSettingsTab(tabVideoBtn),
     settingsRecording: () => openVoiceSettingsTab(tabRecordingBtn),
-    settingsVideoEffects: () => openVoiceSettingsTab(tabVideoBtn),
-    settingsVirtualBackground: () => openVoiceSettingsTab(tabVideoBtn),
+    settingsVideoEffects: () => openVoiceSettingsTab(tabVideoEffectsBtn),
+    settingsVirtualBackground: () => openVoiceSettingsTab(tabVideoEffectsBtn.hidden ? tabVideoBtn : tabVideoEffectsBtn),
     settingsLanguages: () => openVoiceSettingsTab(tabLanguagesBtn),
     settingsShortcuts: () => openVoiceSettingsTab(tabShortcutsBtn),
     recognizeEnglish: () => switchVoiceCommandLanguage('en'),
