@@ -242,13 +242,6 @@
                     <button id="initMediaRetryBtn" type="button">Try again</button>
                 </div>
                 <button
-                    id="initVideoBtn"
-                    class="fas fa-video"
-                    type="button"
-                    aria-label="Stop the video"
-                    data-aria-from-tooltip="true"
-                ></button>
-                <button
                     id="initAudioBtn"
                     class="fas fa-microphone"
                     type="button"
@@ -256,24 +249,11 @@
                     data-aria-from-tooltip="true"
                 ></button>
                 <button
-                    id="initScreenShareBtn"
-                    class="fas fa-desktop"
+                    id="initVideoBtn"
+                    class="fas fa-video"
                     type="button"
-                    aria-label="Toggle screen sharing"
-                ></button>
-                <button
-                    id="initVideoMirrorBtn"
-                    class="fas fa-arrow-right-arrow-left"
-                    type="button"
-                    aria-label="Toggle video mirror"
-                ></button>
-                <button
-                    id="initAutoFramingBtn"
-                    class="fas fa-expand icon-auto-framing"
-                    type="button"
-                    aria-label="Auto framing"
-                    aria-pressed="false"
-                    hidden
+                    aria-label="Stop the video"
+                    data-aria-from-tooltip="true"
                 ></button>
                 <button
                     id="initVideoEffectsBtn"
@@ -285,10 +265,24 @@
                     hidden
                 ></button>
                 <button
-                    id="initUsernameEmojiButton"
-                    class="fas fa-smile"
+                    id="initAutoFramingBtn"
+                    class="fas fa-expand icon-auto-framing"
                     type="button"
-                    aria-label="Toggle username emoji"
+                    aria-label="Auto framing"
+                    aria-pressed="false"
+                    hidden
+                ></button>
+                <button
+                    id="initVideoMirrorBtn"
+                    class="fas fa-arrow-right-arrow-left"
+                    type="button"
+                    aria-label="Toggle video mirror"
+                ></button>
+                <button
+                    id="initScreenShareBtn"
+                    class="fas fa-desktop"
+                    type="button"
+                    aria-label="Toggle screen sharing"
                 ></button>
                 <button
                     id="initExitBtn"
@@ -378,6 +372,13 @@
                 </div>
                 <div id="initVideoEffectsDrawer" role="region" aria-label="Visual effects" hidden></div>
             </div>
+            <!-- Moved inside the username input when the dialog opens -->
+            <button
+                id="initUsernameEmojiButton"
+                class="fas fa-smile"
+                type="button"
+                aria-label="Toggle username emoji"
+            ></button>
         </div>
 
         <!-- Add emoji to username -->

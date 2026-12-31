@@ -2,7 +2,7 @@
 
 /**
  * ==============================================
- * MiroTalk P2P v.2.7.15 - Configuration File
+ * MiroTalk P2P v.2.7.23 - Configuration File
  * ==============================================
  *
  * This file is the central configuration source.
@@ -65,7 +65,7 @@ module.exports = {
         host: process.env.HOST || `http://localhost:${port}`,
         environment: process.env.NODE_ENV || 'development',
         // Number of reverse proxies in front of the server (X-Forwarded-For is read from the right), false to ignore
-        // the header, true to use its first entry (only if the proxy overwrites it)
+        // the header, true is the same as 1
         trustProxy: getEnvBoolean(process.env.TRUST_PROXY) || Number(process.env.TRUST_PROXY) || false,
 
         /**
@@ -140,6 +140,7 @@ module.exports = {
         // - allowed_rooms : optional, rooms the user can open/join with this login ('*' = all, default)
         // Empty by default: a shipped username/password is a public credential, set your own.
         users: parseHostUsers(process.env.HOST_USERS),
+        // Failed logins per client IP before temporary block (behind a reverse proxy set TRUST_PROXY, or all clients share the proxy IP)
         maxLoginAttempts: process.env.HOST_MAX_LOGIN_ATTEMPTS || 5,
         minLoginBlockTime: process.env.HOST_MIN_LOGIN_BLOCK_TIME || 15, // in minutes
         // /createRoomToken rate limit (per IP)
@@ -412,7 +413,7 @@ module.exports = {
     // API
     // ==========================================
     api: {
-        keySecret: process.env.API_KEY_SECRET,
+        keySecret: process.env.API_KEY_SECRET, // Your own (openssl rand -hex 32), the REST API is refused without it
         disabled: parseJsonEnv(process.env.API_DISABLED, ['token', 'meetings']),
         manageMeetings: getEnvBoolean(process.env.API_MANAGE_MEETINGS), // End meetings, remove or mute participants
     },
@@ -624,8 +625,6 @@ module.exports = {
         password: process.env.EMAIL_PASSWORD,
         from: process.env.EMAIL_FROM || process.env.EMAIL_USERNAME,
         sendTo: process.env.EMAIL_SEND_TO,
-        https: process.env.HTTPS === 'true' || false,
-        serverPort: process.env.PORT || 3000,
     },
 
     // ==========================================
