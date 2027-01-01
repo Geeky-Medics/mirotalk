@@ -235,6 +235,10 @@
     margin-right: 3px;
 }
 
+#whiteboardUnlockBtn {
+    color: #ff8a8a;
+}
+
 .whiteboard-header-title button,
 .whiteboard-header-options button {
     display: inline-flex;
@@ -708,12 +712,12 @@
         order: 3;
     }
 
+    .whiteboard-pin-button,
     .whiteboard-dropdown {
         order: 4;
     }
 
-    .whiteboard-close-button,
-    .whiteboard-pin-button {
+    .whiteboard-close-button {
         order: 5;
     }
 

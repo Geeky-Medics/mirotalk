@@ -15,7 +15,7 @@ http://patorjk.com/software/taag/#p=display&f=ANSI%20Regular&t=Client
  * @link    Official Live demo: https://p2p.mirotalk.com
  * @license Open source: AGPLv3 | Commercial/closed source (official channel): https://docs.mirotalk.com/sites/p2p/
  * @author  Miroslav Pejic - miroslav.pejic.85@gmail.com
- * @version 2.7.32
+ * @version 2.7.40
  *
  */
 
@@ -651,10 +651,17 @@ const editorLockStatus = getId('editorLockStatus');
 const editorShareBtn = getId('editorShareBtn');
 const editorLockBtn = getId('editorLockBtn');
 const editorUnlockBtn = getId('editorUnlockBtn');
+const editorCollabBtn = getId('editorCollabBtn');
+const editorPrivateBtn = getId('editorPrivateBtn');
+const editorPrivateStatus = getId('editorPrivateStatus');
+const editorUndoBtn = getId('editorUndoBtn');
+const editorRedoBtn = getId('editorRedoBtn');
 const editorCopyBtn = getId('editorCopyBtn');
 const editorSaveBtn = getId('editorSaveBtn');
 const editorClearBtn = getId('editorClearBtn');
 const editorPinBtn = getId('editorPinBtn');
+const editorDropDownMenuBtn = getId('editorDropDownMenuBtn');
+const editorDropdownMenu = getId('editorDropdownMenu');
 const editorCloseBtn = getId('editorCloseBtn');
 
 // Polls
@@ -1336,6 +1343,10 @@ function setButtonsToolTip() {
     setTippy(editorShareBtn, 'Open the editor for everyone', 'bottom');
     setTippy(editorLockBtn, 'Lock the editor', 'bottom');
     setTippy(editorUnlockBtn, 'Unlock the editor', 'bottom');
+    setTippy(editorCollabBtn, 'Switch to Private Note (your notes will NOT be shared)', 'bottom');
+    setTippy(editorPrivateBtn, 'Switch back to Collaborative editor', 'bottom');
+    setTippy(editorUndoBtn, 'Undo', 'bottom');
+    setTippy(editorRedoBtn, 'Redo', 'bottom');
     setTippy(editorCopyBtn, 'Copy text', 'bottom');
     setTippy(editorSaveBtn, 'Save as HTML', 'bottom');
     setTippy(editorClearBtn, 'Clear the editor', 'bottom');
@@ -2390,9 +2401,10 @@ function handleServerInfo(config) {
 }
 
 /**
- * HOST_USER_AUTH enabled and peer not match valid username and password
+ * HOST_USER_AUTH enabled and peer not match valid username and password, or OIDC login required and session expired
+ * @param {object} [data] { oidc: true } when the OIDC login is missing
  */
-function handleUnauthorized() {
+function handleUnauthorized(data) {
     // e.g. the server restarted and the host didn't open the protected room again yet
     if (retryRejoin()) return;
     playSound('alert');
@@ -2407,8 +2419,8 @@ function handleUnauthorized() {
         showClass: { popup: 'animate__animated animate__fadeInDown' },
         hideClass: { popup: 'animate__animated animate__fadeOutUp' },
     }).then(() => {
-        // Login required to join room
-        openURL(`/login/?room=${encodeURIComponent(roomId)}`);
+        // Login required to join room. With OIDC, opening this page again goes through the login and comes back here
+        openURL(data?.oidc ? window.location.href : `/login/?room=${encodeURIComponent(roomId)}`);
     });
 }
 
@@ -3126,12 +3138,15 @@ async function refreshLsDevices() {
  * @returns boolean
  */
 async function checkUserName(peer_name = null) {
+    // Proof of the OIDC login, asked by the server when every route requires it
+    const { userToken } = await getOidcTokens(roomId);
     return signalingSocket
         .request('data', {
             room_id: roomId,
             peer_id: myPeerId,
             peer_name: peer_name ? peer_name : myPeerName,
             method: 'checkPeerName',
+            oidc_user_token: userToken || null,
             params: {},
         })
         .then((response) => response);
@@ -13050,13 +13065,54 @@ function setEditorBtn() {
     });
     editorLockBtn.addEventListener('click', () => roomEditor.setLocked(true));
     editorUnlockBtn.addEventListener('click', () => roomEditor.setLocked(false));
+    editorCollabBtn.addEventListener('click', () => setEditorPrivate(true));
+    editorPrivateBtn.addEventListener('click', confirmExitEditorPrivate);
+    editorUndoBtn.addEventListener('click', () => roomEditor.undo());
+    editorRedoBtn.addEventListener('click', () => roomEditor.redo());
     editorCopyBtn.addEventListener('click', copyEditorText);
     editorSaveBtn.addEventListener('click', saveEditorContent);
     editorClearBtn.addEventListener('click', confirmClearEditor);
+    setupEditorMenu();
     // Capture phase, to run before Quill's own clipboard handlers
     ['copy', 'cut', 'dragstart'].forEach((type) => document.addEventListener(type, handleEditorCopyEvent, true));
 
     updateEditorLockUI();
+}
+
+/**
+ * Editor menu: on a narrow editor it replaces the header buttons that don't fit
+ */
+function setupEditorMenu() {
+    const toggleMenu = (isOpen) => {
+        editorDropdownMenu.classList.toggle('hidden', !isOpen);
+        editorDropDownMenuBtn.setAttribute('aria-expanded', String(isOpen));
+    };
+    editorDropDownMenuBtn.addEventListener('click', () => {
+        toggleMenu(editorDropdownMenu.classList.contains('hidden'));
+    });
+    editorDropdownMenu.addEventListener('click', (e) => {
+        const item = e.target.closest('[data-editor-action]');
+        if (item) getId(item.dataset.editorAction).click();
+    });
+    // Also after choosing an action
+    document.addEventListener('click', (e) => {
+        if (!editorDropDownMenuBtn.contains(e.target)) toggleMenu(false);
+    });
+    editorRoom.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || editorDropdownMenu.classList.contains('hidden')) return;
+        toggleMenu(false);
+        editorDropDownMenuBtn.focus();
+    });
+}
+
+/**
+ * Show in the editor menu only what the header buttons allow, and no menu when it would be empty
+ */
+function updateEditorMenu() {
+    const items = [...editorDropdownMenu.querySelectorAll('[data-editor-action]')];
+    const available = items.filter((item) => getId(item.dataset.editorAction).style.display !== 'none');
+    items.forEach((item) => (item.style.display = available.includes(item) ? '' : 'none'));
+    elemDisplay(editorDropDownMenuBtn, available.length > 0, 'inline-flex');
 }
 
 /**
@@ -13200,21 +13256,79 @@ function updateEditorLockUI() {
     roomEditor.applyReadOnly();
     const locked = roomEditor.locked;
     const readOnly = roomEditor.isReadOnly();
+    const isPrivate = roomEditor.isPrivate;
     elemDisplay(editorShareBtn, isPresenter, 'inline-flex');
     elemDisplay(editorLockBtn, isPresenter && !locked, 'inline-flex');
     elemDisplay(editorUnlockBtn, isPresenter && locked, 'inline-flex');
     elemDisplay(editorLockStatus, readOnly, 'inline-flex');
     elemDisplay(editorClearBtn, !readOnly, 'inline-flex');
+    elemDisplay(editorUndoBtn, !readOnly, 'inline-flex');
+    elemDisplay(editorRedoBtn, !readOnly, 'inline-flex');
+    elemDisplay(editorCollabBtn, !isPrivate, 'inline-flex');
+    elemDisplay(editorPrivateBtn, isPrivate, 'inline-flex');
+    elemDisplay(editorPrivateStatus, isPrivate, 'inline');
     editorRoom.classList.toggle('is-readonly', readOnly);
+    editorRoom.classList.toggle('is-private', isPrivate);
+    updateEditorMenu();
+}
+
+/**
+ * Switch between the shared editor and a private note: local only, never sent and never stored
+ * @param {boolean} isPrivate
+ */
+function setEditorPrivate(isPrivate) {
+    roomEditor.setPrivate(isPrivate);
+    updateEditorLockUI();
+    updateEditorSaveTools();
+    playSound('click');
+    userLog(
+        'info',
+        isPrivate ? 'Private Note mode: your edits are NOT shared and NOT saved' : 'Collaborative editor restored'
+    );
+}
+
+/**
+ * Back to the shared editor: a private note is lost, unless saved to a file
+ */
+function confirmExitEditorPrivate() {
+    if (!roomEditor.getText().trim()) return setEditorPrivate(false);
+    playSound('newMessage');
+    Swal.fire({
+        background: swBg,
+        position: 'center',
+        title: 'Exit Private Note mode?',
+        text: 'Your private note will be lost unless you save it to a file.',
+        showDenyButton: true,
+        showCancelButton: true,
+        confirmButtonText: 'Save as HTML',
+        denyButtonText: 'Discard',
+        cancelButtonText: 'Cancel',
+        customClass: { denyButton: 'mirotalk-swal-destructive' },
+        showClass: { popup: 'animate__animated animate__fadeInDown' },
+        hideClass: { popup: 'animate__animated animate__fadeOutUp' },
+    }).then((result) => {
+        if (!result.isConfirmed && !result.isDenied) return;
+        if (result.isConfirmed) saveEditorContent();
+        setEditorPrivate(false);
+    });
+}
+
+/**
+ * Check if a presenter blocked saving and copying the shared text. A private note belongs to who writes it
+ * @returns {boolean}
+ */
+function isEditorSaveBlocked() {
+    return !roomEditor?.isPrivate && !!roomModeration?.isBlocked('editor_cant_save');
 }
 
 /**
  * Hide the copy and save buttons when a presenter blocked them for the participants
  */
 function updateEditorSaveTools() {
-    const canSave = !roomModeration?.isBlocked('editor_cant_save');
+    const canSave = !isEditorSaveBlocked();
     elemDisplay(editorCopyBtn, canSave, 'inline-flex');
     elemDisplay(editorSaveBtn, canSave, 'inline-flex');
+    updateEditorMenu();
 }
 
 /**
@@ -13223,7 +13337,7 @@ function updateEditorSaveTools() {
  * @param {Event} e copy, cut or dragstart
  */
 function handleEditorCopyEvent(e) {
-    if (!editorIsOpen || !roomModeration?.isBlocked('editor_cant_save')) return;
+    if (!editorIsOpen || !isEditorSaveBlocked()) return;
     const { root } = roomEditor.quill;
     // Dragged text has a text node as target: anything else (files, panels) ignores the selection
     const usesSelection = e.type !== 'dragstart' || e.target.nodeType === e.target.TEXT_NODE;
@@ -13241,7 +13355,7 @@ function handleEditorCopyEvent(e) {
  * Copy the editor plain text to clipboard
  */
 async function copyEditorText() {
-    if (roomModeration?.block('editor_cant_save')) return;
+    if (isEditorSaveBlocked()) return roomModeration.block('editor_cant_save');
     const text = roomEditor.getText().trim();
     if (!text) return userLog('info', 'The editor is empty');
     (await copyTextToClipboard(text))
@@ -13253,24 +13367,25 @@ async function copyEditorText() {
  * Save the editor content as HTML file
  */
 function saveEditorContent() {
-    if (roomModeration?.block('editor_cant_save')) return;
+    if (isEditorSaveBlocked()) return roomModeration.block('editor_cant_save');
     if (roomEditor.isEmpty()) return userLog('info', 'The editor is empty');
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>MiroTalk Editor</title></head><body>${roomEditor.getHTML()}</body></html>`;
     saveBlobToFile(new Blob([html], { type: 'text/html' }), `Editor-${getDataTimeString()}.html`);
 }
 
 /**
- * Confirm and clear the editor for everyone
+ * Confirm and clear the editor for everyone, or only the private note
  */
 function confirmClearEditor() {
     if (roomEditor.isReadOnly() || roomEditor.isEmpty()) return;
+    const { isPrivate } = roomEditor;
     playSound('newMessage');
     Swal.fire({
         background: swBg,
         imageUrl: images.delete,
         position: 'center',
-        title: 'Clear the editor',
-        text: 'Are you sure you want to clear the editor for everyone?',
+        title: isPrivate ? 'Clear your private note?' : 'Clear the editor',
+        text: isPrivate ? '' : 'Are you sure you want to clear the editor for everyone?',
         showCancelButton: true,
         focusCancel: true,
         customClass: { confirmButton: 'mirotalk-swal-destructive' },
@@ -13279,7 +13394,8 @@ function confirmClearEditor() {
         showClass: { popup: 'animate__animated animate__fadeInDown' },
         hideClass: { popup: 'animate__animated animate__fadeOutUp' },
     }).then((result) => {
-        if (result.isConfirmed) {
+        // The shared editor can be back, or left, while the dialog is open
+        if (result.isConfirmed && roomEditor.isPrivate === isPrivate) {
             roomEditor.clear();
             playSound('delete');
         }
@@ -23929,7 +24045,7 @@ function handleGuestFeature(feature, isOff, isJoining) {
             break;
         case 'editor':
             updateEditorLockUI();
-            if (isOff && editorIsOpen && roomEditor?.isEmpty()) toggleEditor();
+            if (isOff && editorIsOpen && !roomEditor?.isPrivate && roomEditor?.isEmpty()) toggleEditor();
             break;
         case 'recording':
             if (isOff && isStreamRecording) stopStreamRecording();
@@ -26677,7 +26793,6 @@ function updateWhiteboardLockUI() {
     elemDisplay(whiteboardBtn, canEdit && buttons.main.showWhiteboardBtn);
     elemDisplay(whiteboardLockBtn, canLock && !wbIsLock, 'flex');
     elemDisplay(whiteboardUnlockBtn, canLock && wbIsLock, 'flex');
-    setColor(whiteboardUnlockBtn, wbIsLock ? 'red' : 'var(--ink)');
 }
 
 /**
