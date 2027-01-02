@@ -150,7 +150,7 @@ let brand = {
             </a>
             <br /><br />
             <hr />
-            <span>&copy; 2025 MiroTalk P2P, all rights reserved</span>
+            <span>&copy; ${new Date().getFullYear()} MiroTalk P2P, all rights reserved</span>
             <hr />
         `,
     },
@@ -197,6 +197,8 @@ let brand = {
  * Get started
  */
 async function initBrand() {
+    setCopyrightYear();
+
     await getBrand();
 
     handleBrand();
@@ -212,6 +214,12 @@ async function initBrand() {
 /**
  * Get brand from server
  */
+// Footer copyright: the year in the HTML is only a fallback
+function setCopyrightYear() {
+    const year = new Date().getFullYear();
+    document.querySelectorAll('.copyright-year').forEach((element) => (element.textContent = year));
+}
+
 async function getBrand() {
     if (brandData) {
         setBrand(JSON.parse(brandData));
